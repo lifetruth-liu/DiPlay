@@ -252,6 +252,8 @@ class CarPlayController(
     @Volatile private var wiredStopReason: WiredSessionStopReason? = null
     @Volatile private var wiredDirectAttempt = false
     @Volatile private var wiredRecoveryAttempt = false
+    @Volatile private var wiredUsbMuxRecoveryFrom: IphoneUsbEnumeration? = null
+    private var wiredUsbMuxRecoveryModeRequested = false
     @Volatile private var pendingWiredUsb: Iap2UsbSession? = null
     @Volatile private var locallyOwnedNcm: NcmUsbBridge? = null
     @Volatile private var wiredUserspaceNetwork: LwipSessionNetwork? = null
@@ -2413,6 +2415,14 @@ class CarPlayController(
                         val configuration = IphoneCarPlayConfiguration.find(currentDevice)
                         val carPlayMode = configuration?.let(IphoneCarPlayConfiguration::isCarPlayMode) == true
                         val enumeration = attempt.enumeration
+                        if (wiredUsbMuxRecoveryFrom != null && !carPlayMode) {
+                            if (wiredUsbMuxRecoveryModeRequested) {
+                                failUsbMuxRecovery("incomplete-carplay-configuration")
+                            } else {
+                                beginReenumeration(currentDevice)
+                            }
+                            return
+                        }
                         val before = WiredSessionMemory.snapshot(enumeration)
                         if (before?.directFailureAtNanos != null && !wiredRecoveryAttempt) {
                             if (!WiredSessionMemory.claimRecovery(enumeration)) {
@@ -2458,7 +2468,8 @@ class CarPlayController(
             }
             is IphoneUsbHost.PermissionResult.Denied -> {
                 permissionGrant.set(true)
-                onStatus(CarPlayStatus.Failed("iPhone USB permission was denied"))
+                if (wiredUsbMuxRecoveryFrom != null) failUsbMuxRecovery("usb-permission-denied")
+                else onStatus(CarPlayStatus.Failed("iPhone USB permission was denied"))
             }
         }
     }
@@ -2502,6 +2513,8 @@ class CarPlayController(
     private fun beginReenumeration(device: UsbDevice, fallbackAfterRejection: Boolean = false) {
         val attempt = wiredAttempt ?: return
         if (!isWiredCurrent(attempt)) return
+        val recoveringUsbMux = wiredUsbMuxRecoveryFrom != null
+        if (recoveringUsbMux) wiredUsbMuxRecoveryModeRequested = true
         phase = Phase.REENUMERATION
         reenumerationAttempts += 1
         WiredSessionMemory.transitionRequested(attempt.enumeration)
@@ -2509,19 +2522,71 @@ class CarPlayController(
         onStatus(CarPlayStatus.SelectingConfiguration)
         iphoneHost.requestCarPlayReenumerationAsync(device, executor) { transition ->
             mainHandler.post {
-                if (!isWiredCurrent(attempt) || phase != Phase.REENUMERATION) return@post
+                if (!isWiredCurrent(attempt) || phase != Phase.REENUMERATION ||
+                    recoveringUsbMux && wiredUsbMuxRecoveryFrom == null
+                ) return@post
                 when (transition) {
                     IphoneUsbHost.TransitionResult.ReenumerationRequested -> {
                         onStatus(CarPlayStatus.WaitingForReenumeration)
-                        watchReenumeration(attempt)
+                        if (!recoveringUsbMux) watchReenumeration(attempt)
                     }
                     is IphoneUsbHost.TransitionResult.Failed -> {
                         connectionDiagnostic("USB transition outcome=REJECTED fallback=$fallbackAfterRejection")
-                        if (fallbackAfterRejection) openDataPaths(device) else fail(transition.error)
+                        when {
+                            recoveringUsbMux -> failUsbMuxRecovery("transition-rejected", transition.error)
+                            fallbackAfterRejection -> openDataPaths(device)
+                            else -> fail(transition.error)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun beginUsbMuxRecovery(device: UsbDevice, attempt: WiredAttempt) {
+        pendingWiredUsb = null
+        wiredUsbMuxRecoveryFrom = attempt.enumeration
+        phase = Phase.REENUMERATION
+        connectionDiagnostic("USBMUX version recovery resetting USB configuration")
+        onStatus(CarPlayStatus.SelectingConfiguration)
+        mainHandler.postDelayed({
+            if (!closed && phase == Phase.REENUMERATION && wiredUsbMuxRecoveryFrom == attempt.enumeration) {
+                failUsbMuxRecovery("no-new-enumeration")
+            }
+        }, REENUMERATION_WAIT_MILLIS)
+        iphoneHost.resetUsbMuxConfigurationAsync(device, executor) { result ->
+            mainHandler.post {
+                if (!isWiredCurrent(attempt) || phase != Phase.REENUMERATION ||
+                    wiredUsbMuxRecoveryFrom != attempt.enumeration
+                ) return@post
+                when (result) {
+                    IphoneUsbHost.TransitionResult.ReenumerationRequested -> {
+                        connectionDiagnostic("USBMUX version recovery reset default configuration")
+                        onStatus(CarPlayStatus.WaitingForReenumeration)
+                        mainHandler.postDelayed({
+                            // Some Android hosts keep the same USB node when switching configurations.
+                            if (isWiredCurrent(attempt) && phase == Phase.REENUMERATION &&
+                                wiredUsbMuxRecoveryFrom == attempt.enumeration
+                            ) openDataPaths(device)
+                        }, USBMUX_CONFIGURATION_SETTLE_MILLIS)
+                    }
+                    is IphoneUsbHost.TransitionResult.Failed -> {
+                        connectionDiagnostic("USBMUX version recovery configuration reset rejected")
+                        beginReenumeration(device)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun failUsbMuxRecovery(reason: String, cause: Throwable? = null) {
+        if (closed || wiredUsbMuxRecoveryFrom == null) return
+        wiredUsbMuxRecoveryFrom = null
+        connectionDiagnostic("USBMUX version recovery failed reason=$reason")
+        failAttempt(
+            IphoneUsbException.DeviceUnavailable("USBMUX recovery failed; unplug and reconnect the iPhone", cause),
+            retryAllowed = false,
+        )
     }
 
     /**
@@ -2598,7 +2663,13 @@ class CarPlayController(
                         if (isWiredCurrent(attempt)) fail(error)
                     }
                 }
-                is IphoneUsbHost.Iap2SessionResult.Failed -> if (isWiredCurrent(attempt)) fail(result.error)
+                is IphoneUsbHost.Iap2SessionResult.Failed -> if (isWiredCurrent(attempt)) {
+                    if (wiredUsbMuxRecoveryFrom != null) {
+                        mainHandler.post {
+                            if (isWiredCurrent(attempt)) failUsbMuxRecovery("open-usbmux-pipe", result.error)
+                        }
+                    } else fail(result.error)
+                }
             }
         }
     }
@@ -2627,8 +2698,36 @@ class CarPlayController(
         var ncmOwnedLocally = true
         try {
             if (!isWiredCurrent(attempt)) return
-            val mux = Iap2UsbMuxHost.open(usbSession, onDiagnostic = ::connectionDiagnostic)
-            if (!publishWired(attempt) { this.mux = mux; pendingWiredUsb = null }) {
+            val mayRecoverUsbMux = wiredDirectAttempt && reenumerationAttempts == 0
+            val recoveryInProgress = wiredUsbMuxRecoveryFrom != null
+            val handshakeTimeout = if (mayRecoverUsbMux || recoveryInProgress) USBMUX_RECOVERY_HANDSHAKE_MILLIS
+                else Iap2UsbMuxHost.HANDSHAKE_TIMEOUT_MILLIS
+            val mux = try {
+                Iap2UsbMuxHost.open(
+                    usbSession, onDiagnostic = ::connectionDiagnostic, handshakeTimeoutMillis = handshakeTimeout,
+                )
+            } catch (error: IphoneUsbException.UsbMuxVersionTimeout) {
+                // open() closes the failed USBMUX pipe before propagating a version reply timeout.
+                mainHandler.post {
+                    if (!isWiredCurrent(attempt)) return@post
+                    connectionDiagnostic("USBMUX version reply timed out timeoutMs=$handshakeTimeout")
+                    when {
+                        recoveryInProgress -> failUsbMuxRecovery("version-reply-timeout", error)
+                        mayRecoverUsbMux -> beginUsbMuxRecovery(device, attempt)
+                        else -> fail(error)
+                    }
+                }
+                return
+            }
+            if (!publishWired(attempt) {
+                    this.mux = mux
+                    pendingWiredUsb = null
+                    if (recoveryInProgress) {
+                        wiredUsbMuxRecoveryFrom = null
+                        connectionDiagnostic("USBMUX version recovery succeeded")
+                    }
+                }
+            ) {
                 mux.close()
                 return
             }
@@ -2840,6 +2939,12 @@ class CarPlayController(
         } catch (error: Throwable) {
             if (!isWiredCurrent(attempt)) return
             debugLog("wired bring-up failed", error)
+            if (wiredUsbMuxRecoveryFrom != null) {
+                mainHandler.post {
+                    if (isWiredCurrent(attempt)) failUsbMuxRecovery("usbmux-handshake", error)
+                }
+                return
+            }
             updateBackendDiagnostics {
                 it.copy(
                     stage = BackendDiagnosticStage.FAILED,
@@ -3932,6 +4037,8 @@ class CarPlayController(
         private const val MAXIMUM_REENUMERATION_ATTEMPTS = 2
         /** An iPhone answers the mode request within about a second; one took six (#335). */
         const val REENUMERATION_WAIT_MILLIS = 10_000L
+        private const val USBMUX_RECOVERY_HANDSHAKE_MILLIS = 5_000L
+        private const val USBMUX_CONFIGURATION_SETTLE_MILLIS = 750L
         private const val IPHONE_NOT_LISTED_AFTER_MILLIS = 20_000L
         private const val EXECUTOR_CLOSE_TIMEOUT_MILLIS = 2_000L
         private const val ADAPTER_ADDRESS_PLACEHOLDER = "02:00:00:00:00:00"

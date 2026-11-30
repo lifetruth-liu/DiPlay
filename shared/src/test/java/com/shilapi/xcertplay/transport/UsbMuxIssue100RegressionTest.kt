@@ -10,6 +10,7 @@ import java.util.ArrayDeque
 import java.util.concurrent.TimeoutException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -28,6 +29,32 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
     shadows = [EvidenceUsbConnectionShadow::class, EvidenceUsbRequestShadow::class])
 class UsbMuxIssue100RegressionTest {
     @Before fun resetReplay() { UsbEvidenceReplay.reset() }
+
+    @Test fun missingVersionReplyIsClassifiedAndClosesThePipe() {
+        var closed = false
+        var bytesSent = 0
+        val pipe = object : UsbMuxBulkPipe {
+            override fun read(timeoutMillis: Long): ByteArray? = null
+            override fun write(data: ByteArray, timeoutMillis: Int) { bytesSent += data.size }
+            override fun close() { closed = true }
+        }
+        assertThrows(IphoneUsbException.UsbMuxVersionTimeout::class.java) {
+            Iap2UsbMuxHost.open(pipe, handshakeTimeoutMillis = 5)
+        }
+        assertEquals(20, bytesSent)
+        assertTrue(closed)
+    }
+
+    @Test fun writeTimeoutIsNotAUsbMuxVersionReplyTimeout() {
+        val writeError = IphoneUsbException.TimedOut("USB write timed out")
+        val pipe = object : UsbMuxBulkPipe {
+            override fun read(timeoutMillis: Long): ByteArray? = error("Write must succeed before reading")
+            override fun write(data: ByteArray, timeoutMillis: Int) { throw writeError }
+            override fun close() = Unit
+        }
+        val thrown = assertThrows(IphoneUsbException.TimedOut::class.java) { Iap2UsbMuxHost.open(pipe) }
+        assertEquals(writeError, thrown)
+    }
 
     @Test fun fullHostHandshakeAndReaderAcceptBothCapturedPaddingReplies() {
         UsbEvidenceReplay.transfers.add(versionReplyWithPadding)
@@ -173,10 +200,10 @@ class UsbMuxIssue100RegressionTest {
 
     private fun host(): Iap2UsbMuxHost {
         return Iap2UsbMuxHost::class.java.getDeclaredConstructor(
-            Iap2UsbSession::class.java, Long::class.javaPrimitiveType,
-            kotlin.jvm.functions.Function1::class.java).apply {
+            UsbMuxBulkPipe::class.java, Long::class.javaPrimitiveType,
+            kotlin.jvm.functions.Function1::class.java, Long::class.javaPrimitiveType).apply {
             isAccessible = true
-        }.newInstance(pipe(), 1000L, { _: String -> })
+        }.newInstance(pipe(), 1000L, { _: String -> }, 60_000L)
     }
 
     private fun pipe(): Iap2UsbSession {

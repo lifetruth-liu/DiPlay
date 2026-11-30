@@ -123,11 +123,11 @@ class Iap2UsbMuxHost private constructor(
         while (true) {
             val remainingNanos = deadline - System.nanoTime()
             if (remainingNanos <= 0) {
-                throw IphoneUsbException.TimedOut("Timed out waiting for the USBMUX version reply")
+                throw IphoneUsbException.UsbMuxVersionTimeout()
             }
             val remainingMillis = (remainingNanos + NANOS_PER_MILLISECOND - 1) / NANOS_PER_MILLISECOND
             reply = takeFrame(remainingMillis)
-                ?: throw IphoneUsbException.TimedOut("Timed out waiting for the USBMUX version reply")
+                ?: throw IphoneUsbException.UsbMuxVersionTimeout()
             if (
                 reply.protocol == PROTOCOL_VERSION &&
                 reply.length == VERSION_MESSAGE_BYTES &&
@@ -286,7 +286,7 @@ class Iap2UsbMuxHost private constructor(
         private const val TCP_SYN_FIN_RST = 0x07
         private const val TCP_WINDOW_FIELD = 512
         private const val FIRST_SOURCE_PORT = 1
-        private const val HANDSHAKE_TIMEOUT_MILLIS = 60_000L
+        internal const val HANDSHAKE_TIMEOUT_MILLIS = 60_000L
         private const val MAX_STALE_HANDSHAKE_FRAMES = 32
         private const val CONNECT_TIMEOUT_MILLIS = 5_000L
         private const val WRITE_TIMEOUT_MILLIS = 2_000

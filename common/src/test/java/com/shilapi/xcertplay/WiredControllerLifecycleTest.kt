@@ -126,6 +126,119 @@ class WiredControllerLifecycleTest {
         assertTrue(controller.isClosed())
     }
 
+    @Test fun usbMuxVersionTimeoutClosesThePipeAndStopsWhenTheDeviceDoesNotReenumerate() {
+        val phone = attachCarPlayPhone()
+        val closedPipes = mutableListOf<Iap2UsbSession>()
+        val transitions = mutableListOf<UsbDevice>()
+        val controller = preparing(phone, usbMuxTimeoutHost(closedPipes, transitions))
+        assertEquals(1, closedPipes.size)
+        assertEquals(listOf(phone), transitions)
+        assertFalse(controller.isClosed())
+
+        // A detach without an attach must still have a bounded wait.
+        shadowOf(usb).removeUsbDevice(phone)
+        broadcast(UsbManager.ACTION_USB_DEVICE_DETACHED, phone)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertTrue(controller.isClosed())
+        assertEquals(1, transitions.size)
+        assertTrue(statuses.filterIsInstance<CarPlayStatus.Failed>().any { !it.retryAllowed })
+        assertTrue(logs.any { it.contains("USBMUX version recovery failed reason=no-new-enumeration") })
+    }
+
+    @Test fun usbMuxVersionTimeoutOnTheNewEnumerationDoesNotStartAnotherTransition() {
+        val old = attachCarPlayPhone()
+        val closedPipes = mutableListOf<Iap2UsbSession>()
+        val transitions = mutableListOf<UsbDevice>()
+        val controller = preparing(old, usbMuxTimeoutHost(closedPipes, transitions))
+        val originalEnumeration = enumeration(controller)
+        shadowOf(usb).removeUsbDevice(old)
+        IphoneUsbLifecycle.forProcess(context, usb).reconcile()
+        shadowOf(Looper.getMainLooper()).idle()
+        val replacement = attachCarPlayPhone("new-node")
+        broadcast(UsbManager.ACTION_USB_DEVICE_ATTACHED, replacement)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
+        assertNotEquals(logs.joinToString("\n"), originalEnumeration, enumeration(controller))
+        assertEquals(2, closedPipes.size)
+        assertEquals(listOf(old), transitions)
+        assertTrue(controller.isClosed())
+        assertTrue(statuses.filterIsInstance<CarPlayStatus.Failed>().any { !it.retryAllowed })
+    }
+
+    @Test fun usbMuxConfigurationResetCanRecoverWithoutChangingTheUsbNode() {
+        val phone = attachCarPlayPhone()
+        val closedPipes = mutableListOf<Iap2UsbSession>()
+        val transitions = mutableListOf<UsbDevice>()
+        val controller = preparing(phone, usbMuxTimeoutHost(closedPipes, transitions, resetSucceeds = true))
+        val first = enumeration(controller)
+        assertEquals(1, closedPipes.size)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertEquals(first, enumeration(controller))
+        assertTrue(transitions.isEmpty())
+        assertTrue(logs.any { it.contains("USBMUX version recovery succeeded") })
+    }
+
+    private fun attachCarPlayPhone(name: String = "same-node"): UsbDevice = device(name).also { phone ->
+        ReflectionHelpers.setField(phone, "mConfigurations", arrayOf(completeConfiguration(6)))
+        shadowOf(usb).addOrUpdateUsbDevice(phone, true)
+    }
+
+    private fun usbMuxTimeoutHost(
+        closedPipes: MutableList<Iap2UsbSession>,
+        transitions: MutableList<UsbDevice>,
+        resetSucceeds: Boolean = false,
+    ): IphoneUsbHost = mock(IphoneUsbHost::class.java, org.mockito.stubbing.Answer<Any?> { call ->
+        when (call.method.name.substringBefore('$')) {
+            "discover" -> usb.deviceList.values.toList()
+            "requestPermission" -> IphoneUsbHost.PermissionRequest.AlreadyGranted(call.getArgument(0))
+            "openIap2UsbSessionAsync" -> {
+                val supplyVersion = resetSucceeds && closedPipes.isNotEmpty()
+                var delivered = false
+                val pipe = mock(Iap2UsbSession::class.java, org.mockito.stubbing.Answer<Any?> { io ->
+                    when (io.method.name) {
+                        "read" -> when {
+                            !supplyVersion -> throw IphoneUsbException.UsbMuxVersionTimeout()
+                            delivered -> { Thread.sleep(5); null }
+                            else -> {
+                                delivered = true
+                                byteArrayOf(0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0)
+                            }
+                        }
+                        "write" -> {
+                            if (io.getArgument<ByteArray>(0).size == 20) assertEquals(5000, io.getArgument<Int>(1))
+                            null
+                        }
+                        "close" -> { closedPipes.add(io.mock as Iap2UsbSession); null }
+                        else -> org.mockito.Answers.RETURNS_DEFAULTS.answer(io)
+                    }
+                })
+                call.getArgument<(IphoneUsbHost.Iap2SessionResult) -> Unit>(2)(
+                    IphoneUsbHost.Iap2SessionResult.Connected(pipe),
+                )
+                null
+            }
+            "resetUsbMuxConfigurationAsync" -> {
+                assertEquals(1, closedPipes.size)
+                call.getArgument<(IphoneUsbHost.TransitionResult) -> Unit>(2)(
+                    if (resetSucceeds) IphoneUsbHost.TransitionResult.ReenumerationRequested
+                    else IphoneUsbHost.TransitionResult.Failed(IphoneUsbException.DeviceUnavailable("reset rejected")),
+                )
+                null
+            }
+            "requestCarPlayReenumerationAsync" -> {
+                assertEquals(1, closedPipes.size)
+                transitions.add(call.getArgument(0))
+                call.getArgument<(IphoneUsbHost.TransitionResult) -> Unit>(2)(
+                    IphoneUsbHost.TransitionResult.ReenumerationRequested,
+                )
+                null
+            }
+            else -> org.mockito.Answers.RETURNS_DEFAULTS.answer(call)
+        }
+    })
+
     @Test fun queuedPermissionWorkCannotRunAgainstDetachedEnumeration() {
         val phone = attach()
         val controller = controller()

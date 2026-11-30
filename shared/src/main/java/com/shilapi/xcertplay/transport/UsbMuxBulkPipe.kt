@@ -14,5 +14,6 @@ sealed class IphoneUsbException(message: String, cause: Throwable? = null) : IOE
     class DeviceUnavailable(message: String, cause: Throwable? = null) : IphoneUsbException(message, cause)
     class ResourceLimit(message: String) : IphoneUsbException(message)
     class TimedOut(message: String, cause: Throwable? = null) : IphoneUsbException(message, cause)
+    class UsbMuxVersionTimeout : IphoneUsbException("Timed out waiting for the USBMUX version reply")
     class Protocol(message: String) : IphoneUsbException(message)
 }

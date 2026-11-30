@@ -213,6 +213,26 @@ class IphoneUsbHost(
         }
     }
 
+    /** Leaves CarPlay configuration after the failed USBMUX pipe has been closed. */
+    internal fun resetUsbMuxConfigurationAsync(
+        device: UsbDevice,
+        executor: Executor,
+        callback: (TransitionResult) -> Unit,
+    ) {
+        executor.execute {
+            callback(runTransition(device) { connection ->
+                val default = (0 until device.configurationCount).map(device::getConfiguration)
+                    .firstOrNull { it.id == DEFAULT_USB_CONFIGURATION_ID &&
+                        IphoneCarPlayConfiguration.usbMuxInterface(it) == null }
+                    ?: throw IphoneUsbException.Protocol("The iPhone has no default USB configuration without USBMUX")
+                if (!connection.setConfiguration(default)) {
+                    throw IphoneUsbException.DeviceUnavailable("Android could not reset the iPhone USB configuration")
+                }
+                TransitionResult.ReenumerationRequested
+            })
+        }
+    }
+
     /**
      * Opens LIVI's USBMUX bulk pipe on the re-enumerated iPhone.
      *
@@ -430,6 +450,7 @@ class IphoneUsbHost(
         private const val GET_USB_MODE_REQUEST = 0x45
         private const val USB_MODE_RESPONSE_LENGTH = 4
         private const val CARPLAY_CONFIGURATION_REQUEST = 0x52
+        private const val DEFAULT_USB_CONFIGURATION_ID = 1
         private const val CARPLAY_CONFIGURATION_INDEX = 0x0004
         private const val VENDOR_RESPONSE_LENGTH = 1
         private const val CONTROL_TRANSFER_TIMEOUT_MILLIS = 1_000
