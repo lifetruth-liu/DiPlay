@@ -4,6 +4,7 @@ import com.shilapi.xcertplay.transport.Iap2IdentificationConfig
 import com.shilapi.xcertplay.transport.UsbDeviceId
 import com.shilapi.xcertplay.network.WifiP2pChannels
 import com.shilapi.xcertplay.network.backend.WiredBackendPreference
+import com.shilapi.xcertplay.transport.NcmStatusReadTimeout
 import com.shilapi.xcertplay.network.backend.WiredBackendFailure
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -77,8 +78,12 @@ class CarPlayRuntimeConfig(
     val vpnPreflightFailure: WiredBackendFailure? = null,
     /** Interface override for units whose station LAN runs on an interface Android does not report as Wi-Fi, e.g. a USB NIC on eth1. */
     val existingWifiInterface: String? = null,
+    val ncmStatusReadTimeoutMillis: Int = NcmStatusReadTimeout.DEFAULT_MILLIS,
 ) {
     init {
+        require(NcmStatusReadTimeout.isValid(ncmStatusReadTimeoutMillis)) {
+            "Invalid NCM status read timeout: $ncmStatusReadTimeoutMillis ms"
+        }
         require(iphoneDevices.all { it.vendorId == APPLE_VENDOR_ID }) {
             "iPhone USB identities must use Apple vendor ID 0x${APPLE_VENDOR_ID.toString(16)}"
         }

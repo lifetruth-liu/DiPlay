@@ -2,6 +2,7 @@ package com.shilapi.xcertplay.transport
 
 import java.io.IOException
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
 /**
@@ -22,7 +23,7 @@ class Iap2LinkChannel private constructor(
     private val initiateNegotiation: Boolean,
     private val onArtwork: (Iap2ArtworkTransfer) -> Unit,
 ) : AutoCloseable {
-    private data class Command(val sessionId: Int, val payload: ByteArray)
+    private data class Command(val sessionId: Int, val payload: ByteArray, val onWritten: (() -> Unit)? = null)
 
     private val lock = Object()
     private val commands = ArrayDeque<Command>()
@@ -78,7 +79,7 @@ class Iap2LinkChannel private constructor(
      * Like [sendControl], but waits for command-queue capacity.  CSM uses this to queue every
      * fragment of one frame without converting link backpressure into a partial CSM write.
      */
-    internal fun sendControlAwaitCapacity(bytes: ByteArray, timeoutMillis: Long): Boolean {
+    internal fun sendControlAwaitCapacity(bytes: ByteArray, timeoutMillis: Long, written: AtomicBoolean? = null): Boolean {
         require(bytes.size <= Iap2LinkEngine.MAX_PAYLOAD_BYTES) {
             "iAP2 control payload exceeds ${Iap2LinkEngine.MAX_PAYLOAD_BYTES} bytes"
         }
@@ -90,8 +91,17 @@ class Iap2LinkChannel private constructor(
             }
             throwTerminalFailureLocked()
             if (terminated || closing) return false
-            return enqueueCommandLocked(Iap2LinkEngine.CONTROL_SESSION_ID, copy)
+            val onWritten: (() -> Unit)? = written?.let { receipt ->
+                { synchronized(lock) { receipt.set(true); lock.notifyAll() } }
+            }
+            return enqueueCommandLocked(Iap2LinkEngine.CONTROL_SESSION_ID, copy, onWritten)
         }
+    }
+
+    internal fun awaitControlWritten(receipt: AtomicBoolean, timeoutMillis: Long): Boolean = synchronized(lock) {
+        waitFor(timeoutMillis) { receipt.get() || terminated }
+        throwTerminalFailureLocked()
+        receipt.get()
     }
 
     /** Returns the next control payload; returns null on timeout or clean close, and throws on failure. */
@@ -188,14 +198,17 @@ class Iap2LinkChannel private constructor(
                     }
                 }
             } ?: return
-            engine.sendSession(command.sessionId, command.payload, nowMillis())
+            engine.sendSession(command.sessionId, command.payload, nowMillis(), command.onWritten)
             if (isClosing()) return
         }
     }
 
     private fun flush(engine: Iap2LinkEngine) {
         val bytes = engine.takeOutput()
-        if (bytes.isNotEmpty()) underlying.send(bytes)
+        if (bytes.isNotEmpty()) {
+            underlying.send(bytes)
+            engine.confirmOutputWritten()
+        }
     }
 
     /** Returns false when a link terminal event has been observed. */
@@ -309,9 +322,9 @@ class Iap2LinkChannel private constructor(
         commands.size < MAX_PENDING_COMMANDS && bytes <= MAX_PENDING_COMMAND_BYTES - commandBytes
 
     /** lock must already be held. */
-    private fun enqueueCommandLocked(sessionId: Int, bytes: ByteArray): Boolean {
+    private fun enqueueCommandLocked(sessionId: Int, bytes: ByteArray, onWritten: (() -> Unit)? = null): Boolean {
         if (!hasCommandCapacityLocked(bytes.size)) return false
-        commands += Command(sessionId, bytes)
+        commands += Command(sessionId, bytes, onWritten)
         commandBytes += bytes.size
         lock.notifyAll()
         return true

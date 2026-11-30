@@ -1,11 +1,57 @@
 package com.shilapi.xcertplay.transport
 
+import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class Iap2LinkEngineFileTransferTest {
+    @Test fun writtenCsmSendWaitsForTheUnderlyingTransport() {
+        val frame = Iap2Frame(0x4301, ByteArray(0))
+        val encoded = frame.encodedFrame().toList()
+        val writing = CountDownLatch(1)
+        val allowWrite = CountDownLatch(1)
+        val sync = Iap2LinkEngine.SynchronizationPayload(8, 4096, 2_000, 500, 4, 3,
+            listOf(Iap2LinkEngine.SessionDescriptor(Iap2LinkEngine.CONTROL_SESSION_ID, 0, 2)))
+        val wire = object : BlockingDuplexByteStream {
+            private var firstRead = true
+            override fun send(data: ByteArray) {
+                if (data.toList().windowed(encoded.size).contains(encoded)) {
+                    writing.countDown()
+                    check(allowWrite.await(3, TimeUnit.SECONDS))
+                }
+            }
+            override fun recv(maxBytes: Int, timeoutMillis: Long): ByteArray? {
+                if (firstRead) {
+                    firstRead = false
+                    return packet(0xc0, 1, 99, 0, sync.encode())
+                }
+                Thread.sleep(timeoutMillis.coerceAtMost(10))
+                return null
+            }
+            override fun close() { allowWrite.countDown() }
+        }
+        Iap2CsmChannel.open(wire).use { csm ->
+            assertTrue(csm.awaitReady(1_000))
+            val sender = Executors.newSingleThreadExecutor()
+            try {
+                val result = sender.submit { csm.sendAndAwaitWrite(frame, 2_000) }
+                assertTrue(writing.await(1, TimeUnit.SECONDS))
+                assertFalse(result.isDone)
+                allowWrite.countDown()
+                result.get(1, TimeUnit.SECONDS)
+            } finally {
+                allowWrite.countDown()
+                sender.shutdownNow()
+            }
+        }
+    }
+
     @Test
     fun routesAndRepliesOnTheNegotiatedFileTransferSession() {
         val engine = Iap2LinkEngine()

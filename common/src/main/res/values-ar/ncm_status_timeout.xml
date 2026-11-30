@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ncm_status_read_timeout">مهلة قراءة حالة NCM</string>
+    <string name="settings_ncm_status_read_timeout_description">تحدد مدة انتظار CarPlay السلكي لإشعار حالة NCM واحد. يسري التغيير عند الاتصال السلكي التالي.</string>
+    <string name="settings_ncm_status_read_timeout_value">%1$d مللي ثانية</string>
+</resources>

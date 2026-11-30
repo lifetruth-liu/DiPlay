@@ -159,9 +159,10 @@ class UsbReadQueueCompatibilityTest {
         val ncm = ncm()
         UsbQueueReplay.outcomes.add(false)
         UsbQueueReplay.onQueue = { request ->
-            val lock = ReflectionHelpers.getField<Any>(ncm, "stateLock")
+            val io = ReflectionHelpers.getField<Any>(ncm, "io")
+            val lock = ReflectionHelpers.getField<Any>(io, "stateLock")
             assertTrue(Thread.holdsLock(lock))
-            assertTrue(ReflectionHelpers.getField<UsbRequest>(ncm, "readRequest") === request)
+            assertTrue(ReflectionHelpers.getField<UsbRequest>(io, "readRequest") === request)
             ncm.close()
         }
         try { expectUnavailable { readChunk(ncm) } } finally { ncm.close() }

@@ -1,6 +1,7 @@
 package com.shilapi.xcertplay
 
 import com.shilapi.xcertplay.network.WirelessStartupPolicy
+import com.shilapi.xcertplay.orchestration.WiredStartRetryPolicy
 
 internal class WirelessStartupRetryBudget {
     var retries = 0
@@ -17,9 +18,9 @@ internal class WirelessStartupRetryBudget {
 
     /** Wired USB gets one complete restart after its 30 second AirPlay startup window. */
     fun nextWiredDelayMillis(): Long? {
-        if (wiredRetries >= MAX_WIRED_RETRIES) return null
+        if (wiredRetries >= WiredStartRetryPolicy.MAX_RETRIES) return null
         wiredRetries++
-        return WIRED_RETRY_DELAY_MILLIS
+        return WiredStartRetryPolicy.DELAY_AFTER_RELEASE_MILLIS
     }
 
     fun firstFrame(session: Any, nowMillis: Long): Boolean {
@@ -38,9 +39,4 @@ internal class WirelessStartupRetryBudget {
 
     fun disconnected() { frameSession = null }
     fun manualRetry() { retries = 0; wiredRetries = 0; disconnected() }
-
-    private companion object {
-        const val MAX_WIRED_RETRIES = 1
-        const val WIRED_RETRY_DELAY_MILLIS = 1_000L
-    }
 }

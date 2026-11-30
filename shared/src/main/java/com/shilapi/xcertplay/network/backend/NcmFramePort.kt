@@ -3,18 +3,6 @@ package com.shilapi.xcertplay.network.backend
 import com.shilapi.xcertplay.transport.IphoneUsbException
 import com.shilapi.xcertplay.transport.NcmSendResult
 import com.shilapi.xcertplay.transport.NcmUsbBridge
-import java.io.Closeable
-
-/**
- * Blocking Ethernet I/O owned exclusively by one backend. Read and write use separate
- * I/O workers, never the lwIP core thread. close must cancel a pending receive.
- * A successful send means the entire USB block was transferred, not merely queued.
- */
-interface EthernetFramePort : Closeable {
-    val hostMac: ByteArray?
-    fun send(frame: ByteArray, timeoutMillis: Int): NcmSendResult
-    fun recv(timeoutMillis: Long): ByteArray?
-}
 
 /** Takes ownership of [bridge]; it must no longer be shared with a VPN bridge. */
 class NcmFramePort(private val bridge: NcmUsbBridge) : EthernetFramePort, BackendRuntimeCountersProvider {

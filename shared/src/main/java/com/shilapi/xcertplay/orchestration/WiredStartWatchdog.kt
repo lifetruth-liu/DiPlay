@@ -1,5 +1,11 @@
 package com.shilapi.xcertplay.orchestration
 
+/** A timed-out USB startup may retry once, after the previous attempt releases its USB resources. */
+object WiredStartRetryPolicy {
+    const val MAX_RETRIES = 1
+    const val DELAY_AFTER_RELEASE_MILLIS = 1_000L
+}
+
 /** One startup deadline per wired attempt, regardless of how often Start is sent. */
 internal class WiredStartWatchdog(
     private val schedule: (Long, () -> Unit) -> (() -> Unit),

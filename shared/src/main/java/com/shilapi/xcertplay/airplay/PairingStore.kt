@@ -2,7 +2,7 @@ package com.shilapi.xcertplay.airplay
 
 /** Store of paired controllers keyed by their long-term Ed25519 public key. */
 class PairingStore(private val onSave: ((String, ByteArray) -> Unit)? = null) {
-    private val entries = HashMap<String, ByteArray>()
+    private val entries = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
     fun save(identifier: String, longTermPublicKey: ByteArray) {
         val copy = longTermPublicKey.copyOf()
@@ -11,6 +11,10 @@ class PairingStore(private val onSave: ((String, ByteArray) -> Unit)? = null) {
     }
 
     fun get(identifier: String): ByteArray? = entries[identifier]?.copyOf()
+
+    internal fun loadSaved(identifier: String, longTermPublicKey: ByteArray) {
+        entries[identifier] = longTermPublicKey.copyOf()
+    }
 
     fun clear() = entries.clear()
 }

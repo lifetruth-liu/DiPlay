@@ -58,8 +58,8 @@ class WiredBackendSettingsScreenshotsTest {
                     it.text == activity.getString(R.string.settings_wired_backend_title)
                 })
 
-                assertTrue("Obsolete validation record must not add a clear button",
-                    descendants(content).filterIsInstance<Button>().count() == 1)
+                assertTrue("Only the backend and NCM timeout settings should appear",
+                    descendants(content).filterIsInstance<Button>().count() == 2)
                 val width = (widthDp * activity.resources.displayMetrics.density).toInt()
                 content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
@@ -68,6 +68,11 @@ class WiredBackendSettingsScreenshotsTest {
                     it.text.toString().startsWith("${activity.getString(R.string.settings_wired_backend_mode)} · ")
                 }
                 assertTrue("Backend selector wraps at $name", selector.layout.lineCount <= 1)
+                val timeout = descendants(content).filterIsInstance<TextView>().single {
+                    it.text.toString().startsWith("${activity.getString(R.string.settings_ncm_status_read_timeout)} · ")
+                }
+                assertTrue("NCM status timeout text clips at $name",
+                    timeout.layout.height <= timeout.height - timeout.compoundPaddingTop - timeout.compoundPaddingBottom)
                 val bitmap = Bitmap.createBitmap(width, content.measuredHeight, Bitmap.Config.ARGB_8888)
                 try {
                     content.draw(Canvas(bitmap))

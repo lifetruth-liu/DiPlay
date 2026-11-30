@@ -16,7 +16,6 @@ import android.hardware.usb.UsbRequest
 import android.os.Build
 import android.util.Log
 import java.io.Closeable
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeoutException
@@ -465,7 +464,7 @@ class Iap2UsbSession internal constructor(
     private val outEndpoint: UsbEndpoint,
     private val inEndpoint: UsbEndpoint,
     private val onDiagnostic: (String) -> Unit = {},
-) : Closeable {
+) : UsbMuxBulkPipe {
     private val stateLock = Any()
     private val readLock = Any()
     private val writeLock = Any()
@@ -475,7 +474,7 @@ class Iap2UsbSession internal constructor(
     private val readQueuePolicy = UsbReadQueuePolicy.forCurrentPlatform()
     private val requests = UsbRequestQueue(connection, "usbmux-read-reaper")
 
-    fun write(data: ByteArray, timeoutMillis: Int) = synchronized(writeLock) {
+    override fun write(data: ByteArray, timeoutMillis: Int) = synchronized(writeLock) {
         checkOpen()
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
         if (data.isEmpty()) return@synchronized
@@ -488,7 +487,7 @@ class Iap2UsbSession internal constructor(
     }
 
     /** Returns null only when no completed USB request arrives before [timeoutMillis]. */
-    fun read(timeoutMillis: Long): ByteArray? = synchronized(readLock) {
+    override fun read(timeoutMillis: Long): ByteArray? = synchronized(readLock) {
         checkOpen()
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
         val request = UsbRequest()
@@ -620,10 +619,3 @@ internal fun describeUsbEndpoint(endpoint: UsbEndpoint): String =
         "type=${endpoint.type},maxPacket=${endpoint.maxPacketSize})"
 
 /** USB bring-up failures that precede iAP2 and are distinct from MFi I2C failures. */
-sealed class IphoneUsbException(message: String, cause: Throwable? = null) : IOException(message, cause) {
-    class PermissionDenied(message: String, cause: Throwable? = null) : IphoneUsbException(message, cause)
-    class DeviceUnavailable(message: String, cause: Throwable? = null) : IphoneUsbException(message, cause)
-    class ResourceLimit(message: String) : IphoneUsbException(message)
-    class TimedOut(message: String, cause: Throwable? = null) : IphoneUsbException(message, cause)
-    class Protocol(message: String) : IphoneUsbException(message)
-}

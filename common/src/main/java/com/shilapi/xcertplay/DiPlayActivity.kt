@@ -92,6 +92,7 @@ import com.shilapi.xcertplay.settings.SettingsWidgets
 import com.shilapi.xcertplay.setup.DiLinkGeneration
 import com.shilapi.xcertplay.setup.SetupGuide
 import com.shilapi.xcertplay.transport.EvChargingConnectors
+import com.shilapi.xcertplay.transport.NcmStatusReadTimeout
 import com.shilapi.xcertplay.update.BackgroundUpdateScheduler
 import com.shilapi.xcertplay.update.UpdateApkExport
 import com.shilapi.xcertplay.update.UpdateAvailability
@@ -2098,6 +2099,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 AirPlayPersistence.saveWiredBackendPreference(this, preferences[index])
                 markReconnectNeeded()
             }
+            ncmStatusReadTimeoutSetting(card)
         }
         filteredSection(content, SettingsSection.CAR_BUTTON,
             getString(R.string.car_button_in_carplay), R.drawable.ic_dp_car) { card -> carButtonCard = card; carButtonControls(card) }
@@ -6525,6 +6527,60 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }
     }
 
+    private fun ncmStatusReadTimeoutSetting(parent: LinearLayout) {
+        val title = getString(R.string.settings_ncm_status_read_timeout)
+        fun valueLabel(millis: Int) = getString(R.string.settings_ncm_status_read_timeout_value, millis)
+        fun summary(millis: Int) = "$title · ${valueLabel(millis)}"
+        val control = button(summary(AirPlayPersistence.loadNcmStatusReadTimeoutMillis(this)), false) {}.apply {
+            minHeight = dp(SETTINGS_CHOICE_ROW_HEIGHT_DP)
+            setPaddingRelative(paddingStart, dp(SETTINGS_NOTE_GAP_DP), paddingEnd, dp(SETTINGS_NOTE_GAP_DP))
+        }
+        control.setOnClickListener {
+            val current = AirPlayPersistence.loadNcmStatusReadTimeoutMillis(this)
+            val fields = column().apply {
+                setPadding(dp(SETTINGS_CONTROL_INSET_DP), 0, dp(SETTINGS_CONTROL_INSET_DP), 0)
+            }
+            val value = label(valueLabel(current), 18, TEXT)
+            fields.addView(value)
+            val slider = SeekBar(appDialogContext()).apply {
+                max = (NcmStatusReadTimeout.MAX_MILLIS - NcmStatusReadTimeout.MIN_MILLIS) / NcmStatusReadTimeout.STEP_MILLIS
+                progress = (current - NcmStatusReadTimeout.MIN_MILLIS) / NcmStatusReadTimeout.STEP_MILLIS
+                keyProgressIncrement = 1
+                minimumHeight = dp(SETTINGS_SLIDER_MIN_HEIGHT_DP)
+                contentDescription = title
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) stateDescription = value.text
+            }
+            fun selectedMillis() = NcmStatusReadTimeout.MIN_MILLIS + slider.progress * NcmStatusReadTimeout.STEP_MILLIS
+            slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                    value.text = valueLabel(selectedMillis())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) seekBar.stateDescription = value.text
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+            })
+            fields.addView(slider, LinearLayout.LayoutParams(-1, -2))
+            fields.addView(label(getString(R.string.settings_ncm_status_read_timeout_description), 14, MUTED))
+            val dialog = appDialogBuilder().setTitle(title).setView(fields)
+                .setPositiveButton(R.string.save) { _, _ ->
+                    val millis = selectedMillis()
+                    if (millis != current) {
+                        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(this, millis)
+                        control.text = summary(millis)
+                        if (CarPlayBackgroundSession.snapshot()?.controller?.usesWiredUsb() == true) markReconnectNeeded()
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .setNeutralButton(R.string.resolution_reset_defaults, null)
+                .show()
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                slider.progress = (NcmStatusReadTimeout.DEFAULT_MILLIS - NcmStatusReadTimeout.MIN_MILLIS) /
+                    NcmStatusReadTimeout.STEP_MILLIS
+            }
+        }
+        parent.addView(control, LinearLayout.LayoutParams(-1, -2))
+    }
+
     // [announcesReconnect] labels a choice whose [save] reconnects by itself.
     private fun choice(parent: LinearLayout, title: String, options: List<String>, current: Int, reconnects: Boolean = true,
         announcesReconnect: Boolean = reconnects, enabled: Boolean = true, save: (Int) -> Unit) {
@@ -7014,6 +7070,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         private const val SETTINGS_BLOCK_GAP_DP = 16
         /** The inset a control uses for its text, so a note below it lines up instead of starting at 0. */
         private const val SETTINGS_CONTROL_INSET_DP = 16
+        private const val SETTINGS_SLIDER_MIN_HEIGHT_DP = 48
+        private const val SETTINGS_CHOICE_ROW_HEIGHT_DP = 60
         /** Gap under an explanatory note, so it never touches the next control. */
         private const val SETTINGS_NOTE_GAP_DP = 12
     }

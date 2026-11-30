@@ -36,6 +36,24 @@ class WiredBackendPreferencePersistenceTest {
         }
     }
 
+    @Test fun ncmStatusTimeoutDefaultsAndRoundTripsSliderValues() {
+        assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+        for (millis in listOf(50, 150, 300, 500)) {
+            AirPlayPersistence.saveNcmStatusReadTimeoutMillis(context, millis)
+            assertEquals(millis, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+        }
+    }
+
+    @Test fun invalidNcmStatusTimeoutPreferencesFallBackToDefault() {
+        val prefs = context.getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE)
+        for (millis in listOf(49, 151, 501)) {
+            prefs.edit().putInt("ncm_status_read_timeout_ms", millis).commit()
+            assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+        }
+        prefs.edit().putString("ncm_status_read_timeout_ms", "300").commit()
+        assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+    }
+
     @Test fun obsoleteValidationRecordsDoNotGateFallbackOrChangeSavedPreference() {
         for (withOldRecord in listOf(false, true)) {
             val prefs = context.getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE)

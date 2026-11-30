@@ -235,6 +235,7 @@ open class CarPlayHostActivity : ComponentActivity() {
         locationReportingEnabled = locationReportingEnabled,
         availableCurrentMilliAmps = AirPlayPersistence.loadUsbChargingCurrent(this).milliAmps,
         wiredBackendPreference = AirPlayPersistence.loadWiredBackendPreference(this),
+        ncmStatusReadTimeoutMillis = AirPlayPersistence.loadNcmStatusReadTimeoutMillis(this),
         vpnPreflightFailure = vpnPreflightFailure.takeIf { vpnPreflightRestartGeneration == restartGeneration },
     )
 

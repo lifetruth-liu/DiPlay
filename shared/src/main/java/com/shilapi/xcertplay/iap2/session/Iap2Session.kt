@@ -31,9 +31,14 @@ class Iap2Session private constructor(
         return ready
     }
 
-    fun send(frame: Iap2Frame, timeoutMillis: Long = DEFAULT_SEND_TIMEOUT_MILLIS) {
+    fun send(frame: Iap2Frame, timeoutMillis: Long = DEFAULT_SEND_TIMEOUT_MILLIS) =
+        send(frame, timeoutMillis, awaitWrite = false)
+
+    internal fun sendAndAwaitWrite(frame: Iap2Frame, timeoutMillis: Long) = send(frame, timeoutMillis, awaitWrite = true)
+
+    private fun send(frame: Iap2Frame, timeoutMillis: Long, awaitWrite: Boolean) {
         try {
-            channel.send(frame, timeoutMillis)
+            if (awaitWrite) channel.sendAndAwaitWrite(frame, timeoutMillis) else channel.send(frame, timeoutMillis)
             emitFrameTrace(Iap2TraceDirection.TX, frame)
         } catch (failure: Throwable) {
             emitTrace(

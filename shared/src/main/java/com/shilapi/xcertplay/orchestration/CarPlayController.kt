@@ -113,6 +113,8 @@ import com.shilapi.xcertplay.transport.LockdownPairingClient
 import com.shilapi.xcertplay.transport.LockdownPairRecord
 import com.shilapi.xcertplay.transport.NcmFunctionDiscovery
 import com.shilapi.xcertplay.transport.NcmUsbBridge
+import com.shilapi.xcertplay.transport.openAndroidNcm
+import com.shilapi.xcertplay.transport.openWiredSession
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
@@ -2616,7 +2618,7 @@ class CarPlayController(
         )
         val connection = requireUsbManager().openDevice(device)
             ?: throw IphoneUsbException.DeviceUnavailable("Could not open the iPhone NCM connection")
-        return NcmUsbBridge.open(connection, function, onDiagnostic = ::connectionDiagnostic)
+        return openAndroidNcm(connection, function, config.ncmStatusReadTimeoutMillis, ::connectionDiagnostic)
     }
 
     private fun runStack(usbSession: Iap2UsbSession, device: UsbDevice, attempt: WiredAttempt) {
@@ -2808,9 +2810,14 @@ class CarPlayController(
                                 onStatus(CarPlayStatus.ConnectingControl)
                         }
                     }
-                    if (message == Iap2WiredControlClient.START_SESSION_AGAIN_PROGRESS) {
+                    debugLog("wired $message")
+                },
+                startSessionAgain = ::startAgain,
+                onStartSessionSent = sent@{ resent ->
+                    if (!isWiredCurrent(attempt)) return@sent
+                    if (resent) {
                         connectionDiagnostic("USB Start resent")
-                    } else if (message.startsWith(START_SESSION_PROGRESS)) {
+                    } else {
                         if (wiredStartSentAtNanos == null) {
                             val now = System.nanoTime()
                             wiredStartSentAtNanos = now
@@ -2821,9 +2828,7 @@ class CarPlayController(
                             ncm.connectionAttemptSince(endpoint.airPlayPort, 0L))
                         startWatchdog.startSessionSent()
                     }
-                    debugLog("wired $message")
                 },
-                startSessionAgain = ::startAgain,
             )
             onStatus(
                 when (result.terminal) {
@@ -2864,23 +2869,22 @@ class CarPlayController(
         onStatus(CarPlayStatus.Pairing)
         val pairingClient = LockdownPairingClient(mux)
         val savedPairRecord = loadPairRecord()
-        var pairRecord = savedPairRecord ?: pairNewRecord(pairingClient, attempt)
-        debugLog(if (savedPairRecord != null) "wired using saved Lockdown pair record"
-            else "wired created a new Lockdown pair record")
-        if (!isWiredCurrent(attempt)) return null
-        onStatus(CarPlayStatus.ConnectingControl)
-        val carKitClient = LockdownCarKitClient(mux)
-        val carkit = try {
-            carKitClient.open(pairRecord, config.label)
-        } catch (error: Throwable) {
-            val rejection = rejectedPairRecordError(error)
-            if (savedPairRecord == null || rejection == null) throw error
-            debugLog("saved Lockdown pair record rejected by Lockdown error=$rejection; clearing and pairing again")
-            if (!isWiredCurrent(attempt)) return null
-            clearPairRecord()
-            pairRecord = pairNewRecord(pairingClient, attempt)
-            carKitClient.open(pairRecord, config.label)
-        }
+        val carkit = LockdownCarKitClient(mux).openWiredSession(
+            label = config.label,
+            saved = savedPairRecord,
+            pair = { pairNewRecord(pairingClient, attempt) },
+            beforeOpen = {
+                debugLog(if (savedPairRecord != null) "wired using saved Lockdown pair record"
+                    else "wired created a new Lockdown pair record")
+                if (!isWiredCurrent(attempt)) return null
+                onStatus(CarPlayStatus.ConnectingControl)
+            },
+            onRejection = { rejection ->
+                debugLog("saved Lockdown pair record rejected by Lockdown error=$rejection; clearing and pairing again")
+                if (!isWiredCurrent(attempt)) return null
+                clearPairRecord()
+            },
+        )
         debugLog("wired com.apple.carkit.service stream opened")
         val diagnosedCarkit = object : com.shilapi.xcertplay.transport.BlockingDuplexByteStream {
             private val io = ConnectionIoDiagnostics(::connectionDiagnostic)
@@ -2945,17 +2949,6 @@ class CarPlayController(
             totalTimeoutMillis = PAIR_TIMEOUT_MILLIS,
             isCancelled = { closed },
         ).pairRecord.also { if (isWiredCurrent(attempt)) savePairRecord(it) }
-
-    private fun rejectedPairRecordError(error: Throwable): String? {
-        var cause: Throwable? = error
-        while (cause != null) {
-            val message = cause.message.orEmpty()
-            if (message.contains("InvalidPairRecord", ignoreCase = true)) return "InvalidPairRecord"
-            if (message.contains("InvalidHostID", ignoreCase = true)) return "InvalidHostID"
-            cause = cause.cause
-        }
-        return null
-    }
 
     private fun isBluetoothHandoffCommand(type: String): Boolean =
         type.equals("disableBluetooth", ignoreCase = true) ||
@@ -3940,7 +3933,6 @@ class CarPlayController(
         /** An iPhone answers the mode request within about a second; one took six (#335). */
         const val REENUMERATION_WAIT_MILLIS = 10_000L
         private const val IPHONE_NOT_LISTED_AFTER_MILLIS = 20_000L
-        private const val START_SESSION_PROGRESS = "iap2 tx=0x4301"
         private const val EXECUTOR_CLOSE_TIMEOUT_MILLIS = 2_000L
         private const val ADAPTER_ADDRESS_PLACEHOLDER = "02:00:00:00:00:00"
         private val BLUETOOTH_ADDRESS = Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")

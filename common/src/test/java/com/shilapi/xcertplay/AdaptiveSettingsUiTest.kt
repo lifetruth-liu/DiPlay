@@ -921,6 +921,56 @@ class AdaptiveSettingsUiTest {
         }
     }
 
+    @Test fun ncmStatusTimeoutOnlyChangesOnSaveAndKeepsTheWiredSession() {
+        val screen = openSettings()
+        val session = mock(CarPlayController::class.java)
+        org.mockito.Mockito.`when`(session.usesWiredUsb()).thenReturn(true)
+        var stops = 0
+        CarPlayBackgroundSession.store(session, mock(AndroidMediaSink::class.java), 800, 480, Any(),
+            CarPlaySessionDisplay(800, 480, Surface.ROTATION_0, false, false, 800, 480)) { stops++ }
+        CarPlayBackgroundSession.active = true
+        try {
+            PendingReconnect.clear()
+            ReflectionHelpers.setField(screen, "settingsCategory", SettingsCategory.ADVANCED)
+            ReflectionHelpers.callInstanceMethod<Unit>(screen, "render")
+            val title = screen.getString(R.string.settings_ncm_status_read_timeout)
+            val row = texts(screen).single { it.text.startsWith("$title · ") }
+            assertEquals("$title · ${screen.getString(R.string.settings_ncm_status_read_timeout_value, 150)}", row.text.toString())
+            row.performClick()
+            var dialog = ShadowAlertDialog.getLatestAlertDialog()
+            fun slider() = descendants(dialog.window!!.decorView).filterIsInstance<android.widget.SeekBar>().single()
+            assertEquals(4, slider().progress)
+            assertEquals(18, slider().max)
+            slider().progress = 18
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+            assertFalse(PendingReconnect.isPending(session))
+
+            row.performClick()
+            dialog = ShadowAlertDialog.getLatestAlertDialog()
+            slider().progress = 10
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(300, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+            assertTrue(PendingReconnect.isPending(session))
+
+            row.performClick()
+            dialog = ShadowAlertDialog.getLatestAlertDialog()
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+            assertEquals(4, slider().progress)
+            assertEquals(300, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+            assertEquals(0, stops)
+            assertSame(session, CarPlayBackgroundSession.snapshot()?.controller)
+        } finally {
+            CarPlayBackgroundSession.clear()
+            PendingReconnect.clear()
+        }
+    }
+
     @Test
     @Config(sdk = [28, 33])
     fun experimentalCallProcessingIsOptInAndMarksTheActiveSessionForReconnect() {

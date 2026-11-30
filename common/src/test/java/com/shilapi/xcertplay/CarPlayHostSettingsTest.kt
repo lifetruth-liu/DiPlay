@@ -933,6 +933,16 @@ class CarPlayHostSettingsTest {
         assertEquals(com.shilapi.xcertplay.network.backend.WiredBackendFailure.VPN_UNAVAILABLE, config.vpnPreflightFailure)
     }
 
+    @Test fun ncmStatusTimeoutIsReadWhenCreatingEachRuntimeConfig() {
+        assertEquals(150, (invoke("createRuntimeConfig") as CarPlayRuntimeConfig).ncmStatusReadTimeoutMillis)
+        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(activity, 300)
+        val first = invoke("createRuntimeConfig") as CarPlayRuntimeConfig
+        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(activity, 50)
+        val next = invoke("createRuntimeConfig") as CarPlayRuntimeConfig
+        assertEquals(300, first.ncmStatusReadTimeoutMillis)
+        assertEquals(50, next.ncmStatusReadTimeoutMillis)
+    }
+
     @Test fun replacementAttemptRechecksTransientVpnUnavailability() {
         org.robolectric.shadows.ShadowVpnService.setPrepareResult(null)
         setField("wiredBackendPreference", com.shilapi.xcertplay.network.backend.WiredBackendPreference.AUTO)

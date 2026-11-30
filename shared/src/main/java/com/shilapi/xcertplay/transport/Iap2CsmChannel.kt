@@ -4,6 +4,7 @@ import com.shilapi.xcertplay.iap2.wire.Iap2CsmFramer
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import java.io.IOException
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
 /**
@@ -59,7 +60,13 @@ class Iap2CsmChannel private constructor(
      * that case continuing would corrupt CSM framing, so the owned link is closed and an exception
      * is thrown instead of returning a partial-send result.
      */
-    fun send(frame: Iap2Frame, timeoutMillis: Long = DEFAULT_SEND_TIMEOUT_MILLIS) {
+    fun send(frame: Iap2Frame, timeoutMillis: Long = DEFAULT_SEND_TIMEOUT_MILLIS) =
+        send(frame, timeoutMillis, awaitWrite = false)
+
+    /** Waits until the link worker has written the last fragment to the owned byte stream. */
+    internal fun sendAndAwaitWrite(frame: Iap2Frame, timeoutMillis: Long) = send(frame, timeoutMillis, awaitWrite = true)
+
+    private fun send(frame: Iap2Frame, timeoutMillis: Long, awaitWrite: Boolean) {
         requireTimeout(timeoutMillis)
         synchronized(sendLock) {
             try {
@@ -71,9 +78,11 @@ class Iap2CsmChannel private constructor(
                 ?: throw IllegalStateException("CSM send requires a successful iAP2 awaitReady")
             val chunks = Iap2CsmFramer.splitForLink(frame, peerLimit)
             val deadlineNanos = deadlineAfter(timeoutMillis)
-            for (chunk in chunks) {
+            val receipt = if (awaitWrite) AtomicBoolean() else null
+            for ((index, chunk) in chunks.withIndex()) {
                 val queued = try {
-                    link.sendControlAwaitCapacity(chunk, remainingMillis(deadlineNanos))
+                    link.sendControlAwaitCapacity(chunk, remainingMillis(deadlineNanos),
+                        receipt.takeIf { index == chunks.lastIndex })
                 } catch (failure: Throwable) {
                     if (failure is Error) fatal(failure)
                     failClosed(failure)
@@ -81,6 +90,15 @@ class Iap2CsmChannel private constructor(
                 if (!queued) {
                     failClosed(IOException("iAP2 could not queue the complete CSM frame before its timeout"))
                 }
+            }
+            if (receipt != null) {
+                val written = try {
+                    link.awaitControlWritten(receipt, remainingMillis(deadlineNanos))
+                } catch (failure: Throwable) {
+                    if (failure is Error) fatal(failure)
+                    failClosed(failure)
+                }
+                if (!written) failClosed(IOException("iAP2 could not write the complete CSM frame before its timeout"))
             }
         }
     }

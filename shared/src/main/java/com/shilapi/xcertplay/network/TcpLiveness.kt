@@ -2,6 +2,7 @@ package com.shilapi.xcertplay.network
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.RequiresApi
@@ -10,6 +11,9 @@ import java.net.Socket
 
 /** Detect a vanished peer, without treating a legitimately idle CarPlay screen as a failure. */
 internal object TcpLiveness {
+    fun isConnectionReset(cause: Throwable?): Boolean =
+        cause is ErrnoException && cause.errno == OsConstants.ECONNRESET
+
     // Linux UAPI <linux/tcp.h>; Android's SDK omits these three OsConstants fields.
     private const val TCP_KEEPIDLE = 4
     private const val TCP_KEEPINTVL = 5

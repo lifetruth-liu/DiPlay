@@ -19,6 +19,7 @@ import com.shilapi.xcertplay.orchestration.MfiTarget
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
 import com.shilapi.xcertplay.network.WifiP2pChannels
 import com.shilapi.xcertplay.network.backend.WiredBackendPreference
+import com.shilapi.xcertplay.transport.NcmStatusReadTimeout
 import com.shilapi.xcertplay.transport.LockdownPairRecord
 import java.io.File
 
@@ -56,6 +57,7 @@ object AirPlayPersistence {
     private const val KEY_WIRELESS_ENABLED = "wireless_enabled"
     private const val KEY_WIRELESS_HOTSPOT_MODE = "wireless_hotspot_mode"
     private const val KEY_WIRED_BACKEND_PREFERENCE = "wired_backend_preference"
+    private const val KEY_NCM_STATUS_READ_TIMEOUT_MS = "ncm_status_read_timeout_ms"
     private const val KEY_WIFI_P2P_PREFERRED_CHANNEL = "wifi_p2p_preferred_channel"
     /** Read by CarPlayController in the shared module under the same name. */
     const val KEY_WIFI_DIRECT_SCAN_PAUSE = "wifi_direct_scan_pause"
@@ -358,6 +360,21 @@ object AirPlayPersistence {
     fun saveWiredBackendPreference(context: Context, preference: WiredBackendPreference) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_WIRED_BACKEND_PREFERENCE, preference.name).apply()
+    }
+
+    fun loadNcmStatusReadTimeoutMillis(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val millis = try {
+            prefs.getInt(KEY_NCM_STATUS_READ_TIMEOUT_MS, NcmStatusReadTimeout.DEFAULT_MILLIS)
+        } catch (_: ClassCastException) {
+            NcmStatusReadTimeout.DEFAULT_MILLIS
+        }
+        return NcmStatusReadTimeout.sanitize(millis)
+    }
+
+    fun saveNcmStatusReadTimeoutMillis(context: Context, millis: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_NCM_STATUS_READ_TIMEOUT_MS, NcmStatusReadTimeout.sanitize(millis)).apply()
     }
 
     fun loadMfiTarget(context: Context): MfiTarget {

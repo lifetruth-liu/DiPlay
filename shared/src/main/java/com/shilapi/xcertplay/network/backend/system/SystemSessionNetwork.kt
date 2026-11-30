@@ -211,7 +211,7 @@ class SystemSessionNetwork private constructor(
     private fun isPeerReset(error: IOException): Boolean =
         generateSequence<Throwable>(error) { it.cause }.take(16).any { cause ->
             // Android libcore keeps errno in the cause; JVM sockets expose canonical text.
-            (cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ECONNRESET) ||
+            TcpLiveness.isConnectionReset(cause) ||
                 // Android NIO may discard errno and throw this exact plain IOException.
                 (cause is IOException && cause.message.equals("Connection reset by peer", ignoreCase = true)) ||
                 (cause is SocketException && cause.message.orEmpty().let {

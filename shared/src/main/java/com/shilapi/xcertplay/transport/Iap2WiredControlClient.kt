@@ -30,6 +30,7 @@ class Iap2WiredControlClient(
         onIncoming: (Iap2Frame) -> Unit = {},
         onProgress: (String) -> Unit = {},
         startSessionAgain: () -> StartAgain = { StartAgain.DONE },
+        onStartSessionSent: (resent: Boolean) -> Unit = {},
     ): Iap2WiredControlResult {
         require(availableCurrentMilliAmps in 0..0xffff) {
             "availableCurrentMilliAmps must be in 0..65535"
@@ -77,8 +78,9 @@ class Iap2WiredControlClient(
                         StartAgain.DONE -> startAgainDecided = true
                         StartAgain.SEND -> {
                             startAgainDecided = true
-                            send(carPlayStartSession(endpoint), deadlineNanos)
+                            session.sendAndAwaitWrite(carPlayStartSession(endpoint), requireRemaining(deadlineNanos))
                             carPlayStartSessions++
+                            onStartSessionSent(true)
                             onProgress(START_SESSION_AGAIN_PROGRESS)
                         }
                     }
@@ -113,9 +115,10 @@ class Iap2WiredControlClient(
                         onProgress(carPlayAvailabilitySummary(incoming.payload))
                         // LIVI sends its wired answer on every availability notification; do not gate it on
                         // the phone's advertised availability boolean.
-                        send(carPlayStartSession(endpoint), deadlineNanos)
+                        session.sendAndAwaitWrite(carPlayStartSession(endpoint), requireRemaining(deadlineNanos))
                         stage = Iap2WiredControlStage.CARPLAY_START_SENT
                         carPlayStartSessions++
+                        onStartSessionSent(false)
                         onProgress("iap2 tx=0x4301 carplay-start-session")
                     }
 

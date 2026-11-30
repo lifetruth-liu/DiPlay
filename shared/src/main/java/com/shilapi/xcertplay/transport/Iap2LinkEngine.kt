@@ -119,6 +119,7 @@ class Iap2LinkEngine(
         val payload: ByteArray,
         var retransmissions: Int = 0,
         var deadlineMillis: Long = 0,
+        var onWritten: (() -> Unit)? = null,
     )
 
     private var state = State.IDLE
@@ -136,6 +137,7 @@ class Iap2LinkEngine(
     private val outOfOrder = ArrayList<Packet>()
     private val events = ArrayDeque<Event>()
     private val output = ByteArrayOutputStream()
+    private val outputReceipts = ArrayDeque<() -> Unit>()
     private val receive = ReceiveBuffer()
     private var awaitingPayload: Header? = null
 
@@ -154,6 +156,11 @@ class Iap2LinkEngine(
         val bytes = output.toByteArray()
         output.reset()
         return bytes
+    }
+
+    /** Called by the link worker only after the bytes from [takeOutput] are written. */
+    internal fun confirmOutputWritten() {
+        while (outputReceipts.isNotEmpty()) outputReceipts.removeFirst().invoke()
     }
 
     fun pollEvent(): Event? = if (events.isEmpty()) null else events.removeFirst()
@@ -248,7 +255,10 @@ class Iap2LinkEngine(
     }
 
     /** Queues one raw payload on a negotiated iAP2 session. */
-    fun sendSession(sessionId: Int, bytes: ByteArray, nowMillis: Long) {
+    fun sendSession(sessionId: Int, bytes: ByteArray, nowMillis: Long) =
+        sendSession(sessionId, bytes, nowMillis, null)
+
+    internal fun sendSession(sessionId: Int, bytes: ByteArray, nowMillis: Long, onWritten: (() -> Unit)?) {
         require(sessionId in 0..0xff) { "iAP2 session id must fit in one byte" }
         require(bytes.size <= MAX_PAYLOAD_BYTES) {
             "iAP2 session payload exceeds $MAX_PAYLOAD_BYTES bytes"
@@ -258,7 +268,7 @@ class Iap2LinkEngine(
                 "iAP2 session payload exceeds peer maxLength ${peerSynchronization.maxLength}"
             }
         }
-        sendPacket(Packet(0, sessionId, bytes.copyOf()), nowMillis)
+        sendPacket(Packet(0, sessionId, bytes.copyOf(), onWritten = onWritten), nowMillis)
     }
 
     private fun parseAvailable(nowMillis: Long): Boolean {
@@ -471,6 +481,8 @@ class Iap2LinkEngine(
         packet.deadlineMillis = nowMillis + peerSynchronization.retransmissionTimeoutMillis
         sendAcknowledgementDeadlineMillis = null
         sendData(packet.sequence, packet.sessionId, packet.payload)
+        if (state != State.DEAD) packet.onWritten?.let(outputReceipts::addLast)
+        packet.onWritten = null
         lastAcknowledgedReceived = lastReceivedInOrder
         if (peerSynchronization.maxRetransmissions > 0) {
             unacknowledged += packet
@@ -548,6 +560,7 @@ class Iap2LinkEngine(
         state = State.DEAD
         writable = false
         output.reset()
+        outputReceipts.clear()
         events.clear()
         events += Event.Dead(reason)
     }
