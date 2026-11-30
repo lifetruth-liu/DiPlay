@@ -240,7 +240,10 @@ class CarPlayController(
         )
     }
     private val iphoneLifecycle: IphoneUsbLifecycle by lazy { checkNotNull(WiredUsbLifecycle.install(appContext)) }
-    private data class WiredAttempt(val generation: Int, val enumeration: IphoneUsbEnumeration)
+    private data class WiredAttempt(val generation: Int, val enumeration: IphoneUsbEnumeration) {
+        val startupReady = AtomicBoolean(false)
+        @Volatile var startupTimedOut = false
+    }
     private val wiredGeneration = AtomicInteger()
     @Volatile private var wiredAttempt: WiredAttempt? = null
     @Volatile private var wiredEnumeration: IphoneUsbEnumeration? = null
@@ -249,6 +252,7 @@ class CarPlayController(
     @Volatile private var wiredRecoveryAttempt = false
     @Volatile private var pendingWiredUsb: Iap2UsbSession? = null
     @Volatile private var locallyOwnedNcm: NcmUsbBridge? = null
+    @Volatile private var wiredUserspaceNetwork: LwipSessionNetwork? = null
     @Volatile private var teardownResourceFailed = false
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val touchExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -365,6 +369,8 @@ class CarPlayController(
     private var iphoneWaitStartedAt: Long? = null
     private var vpnLatch = CountDownLatch(1)
     private val teardownComplete = CountDownLatch(1)
+    @Volatile private var teardownReleased = false
+    @Volatile private var teardownEnumeration: IphoneUsbEnumeration? = null
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -464,7 +470,6 @@ class CarPlayController(
                 updateBackendDiagnostics { it.copy(stage = BackendDiagnosticStage.SESSION_ACTIVE) }
                 captureWiredBackendCounters()
             }
-            wiredStartWatchdog?.sessionActive()
             if (currentCornerMask?.session !== session) currentCornerMask = null
             val replacement = activeSession !== session
             if (replacement) {
@@ -832,6 +837,7 @@ class CarPlayController(
         synchronized(wirelessResourceLock) {
             if (closed) return
             closed = true
+            teardownEnumeration = endingEnumeration
             wiredGeneration.incrementAndGet()
             wiredAttempt = null
             vpnOwner.cancel()
@@ -871,8 +877,10 @@ class CarPlayController(
         tunnelExecutor.shutdownNow()
         val service = vpnService
         val ordinaryService = sessionService
-        unbindVpn()
-        unbindSessionService()
+        if (!usesWiredUsb()) {
+            unbindVpn()
+            unbindSessionService()
+        }
         Thread(
             {
                 try {
@@ -884,8 +892,6 @@ class CarPlayController(
                         closeBestEffort("CSM") { csm?.close() }
                         csm = null
                     }
-                    closeBestEffort("USBMUX") { mux?.close() }
-                    mux = null
                     closeBestEffort("pending USBMUX pipe") { pendingWiredUsb?.close() }
                     pendingWiredUsb = null
                     closeBestEffort("untransferred NCM") { locallyOwnedNcm?.close() }
@@ -894,12 +900,19 @@ class CarPlayController(
                         closeBestEffort("VPN/NCM") { service?.detach(vpnOwner) }
                         closeBestEffort("userspace NCM") { ordinaryService?.detachWired(wiredOwner) }
                     }
+                    // Keep USBMUX alive until AirPlay has sent its graceful TCP close and NCM is released.
+                    closeBestEffort("USBMUX") { mux?.close() }
+                    mux = null
                     closeBestEffort("MFi") { mfiSession?.close() }
                     mfiSession = null
                     wirelessRuntimeIdentification = null
                     wirelessAirPlayEndpoint = null
                     closeBestEffort("location provider") { locationProvider?.close() }
                 } finally {
+                    if (usesWiredUsb()) {
+                        unbindVpn()
+                        unbindSessionService()
+                    }
                     executor.shutdownNow()
                     var executorTerminated = false
                     try {
@@ -911,10 +924,24 @@ class CarPlayController(
                         "teardown end elapsedMs=${elapsedMillis(teardownStarted)} " +
                             "executorTerminated=$executorTerminated",
                     )
-                    if (executorTerminated && !teardownResourceFailed && endingEnumeration != null && iphoneLifecycle.isCurrent(endingEnumeration)) {
-                        WiredSessionMemory.released(endingEnumeration, System.nanoTime())
+                    if (executorTerminated) {
+                        finishTeardown()
+                    } else {
+                        Thread({
+                            while (true) {
+                                try {
+                                    if (executor.awaitTermination(1, TimeUnit.SECONDS)) break
+                                } catch (_: InterruptedException) {
+                                    // A release waiter must remain the gate even if its worker is interrupted.
+                                }
+                            }
+                            connectionDiagnostic("teardown executor eventually terminated")
+                            finishTeardown()
+                        }, "xcertplay-controller-release-waiter").apply {
+                            isDaemon = true
+                            start()
+                        }
                     }
-                    teardownComplete.countDown()
                 }
             },
             "xcertplay-controller-teardown",
@@ -922,6 +949,38 @@ class CarPlayController(
             isDaemon = true
             start()
         }
+    }
+
+    private fun finishTeardown() {
+        teardownComplete.countDown()
+        // Finish ownership even when the Activity has stopped waiting or gone away.
+        try {
+            while (!completeTeardownRelease(1_000)) {
+                if (teardownResourceFailed || wiredUserspaceNetwork?.releaseFailed() == true ||
+                    vpnOwner.bridge?.releaseFailed == true) return
+                Thread.sleep(100)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun completeTeardownRelease(timeoutMillis: Long): Boolean {
+        if (teardownReleased) return true
+        if (teardownResourceFailed) return false
+        if (wiredUserspaceNetwork?.awaitReleased(timeoutMillis) == false ||
+            vpnOwner.bridge?.awaitReleased(timeoutMillis) == false) return false
+        synchronized(wirelessResourceLock) {
+            if (!teardownReleased) {
+                teardownEnumeration?.takeIf(iphoneLifecycle::isCurrent)?.let {
+                    WiredSessionMemory.released(it, System.nanoTime())
+                }
+                wiredUserspaceNetwork = null
+                vpnOwner.bridge = null
+                teardownReleased = true
+            }
+        }
+        return true
     }
 
     /**
@@ -1002,13 +1061,17 @@ class CarPlayController(
     /** Waits for USB, iAP2, MFi and VPN teardown; intended for a non-main lifecycle thread. */
     fun awaitClosed(timeoutMillis: Long): Boolean {
         require(timeoutMillis >= 0) { "timeoutMillis must not be negative" }
+        val started = System.nanoTime()
         return try {
-            teardownComplete.await(timeoutMillis, TimeUnit.MILLISECONDS)
+            teardownComplete.await(timeoutMillis, TimeUnit.MILLISECONDS) &&
+                completeTeardownRelease((timeoutMillis - elapsedMillis(started)).coerceAtLeast(0))
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
         }
     }
+
+    fun usesWiredUsb(): Boolean = config.transport == CarPlayTransport.WIRED
 
     // HUD (SOME/IP) and cluster (AMap broadcast) keep separate state so one failing cannot stall the other.
     private fun onRouteFrame(frame: com.shilapi.xcertplay.iap2.wire.Iap2Frame) {
@@ -2145,6 +2208,34 @@ class CarPlayController(
             override fun onTcpAccepted(event: AirPlayTcpAccepted) {
                 if (attempt != null) publishWired(attempt) { sessionListener.onTcpAccepted(event) }
             }
+
+            override fun onPairVerified(session: AirPlaySession) {
+                if (attempt != null && !session.isClosed) wiredStartupReady(attempt)
+            }
+
+            override fun onVideoFrameRendered(session: AirPlaySession) {
+                if (attempt == null || session.isClosed) return
+                wiredStartupReady(attempt)
+                if (isWiredCurrent(attempt)) sessionListener.onVideoFrameRendered(session)
+            }
+
+            override fun onSessionActive(session: AirPlaySession) {
+                if (attempt != null && isWiredCurrent(attempt)) sessionListener.onSessionActive(session)
+            }
+
+            override fun onSessionEnded(session: AirPlaySession) {
+                if (attempt != null && isWiredCurrent(attempt)) sessionListener.onSessionEnded(session)
+            }
+
+            override fun onTransportError(message: String) {
+                if (attempt != null && isWiredCurrent(attempt)) sessionListener.onTransportError(message)
+            }
+        }
+    }
+
+    private fun wiredStartupReady(attempt: WiredAttempt) {
+        publishWired(attempt) {
+            if (attempt.startupReady.compareAndSet(false, true)) wiredStartWatchdog?.terminate()
         }
     }
 
@@ -2160,7 +2251,7 @@ class CarPlayController(
     }
 
     private fun isWiredCurrent(attempt: WiredAttempt): Boolean {
-        if (closed || wiredAttempt != attempt) return false
+        if (closed || wiredAttempt != attempt || attempt.startupTimedOut) return false
         if (!iphoneLifecycle.isCurrent(attempt.enumeration)) return false
         return synchronized(wirelessResourceLock) {
             !closed && wiredAttempt == attempt && wiredGeneration.get() == attempt.generation
@@ -2170,7 +2261,8 @@ class CarPlayController(
     private fun publishWired(attempt: WiredAttempt, publish: () -> Unit): Boolean {
         if (!isWiredCurrent(attempt)) return false
         return synchronized(wirelessResourceLock) {
-            if (closed || wiredAttempt != attempt || wiredGeneration.get() != attempt.generation) false
+            if (closed || wiredAttempt != attempt || attempt.startupTimedOut ||
+                wiredGeneration.get() != attempt.generation) false
             else { publish(); true }
         }
     }
@@ -2498,13 +2590,7 @@ class CarPlayController(
                         return@openIap2UsbSessionAsync
                     }
                     try {
-                        val ncm = openNcm(device)
-                        if (!publishWired(attempt) { locallyOwnedNcm = ncm }) {
-                            ncm.close()
-                            result.session.close()
-                            return@openIap2UsbSessionAsync
-                        }
-                        runStack(result.session, ncm, attempt)
+                        runStack(result.session, device, attempt)
                     } catch (error: Throwable) {
                         result.session.close()
                         if (isWiredCurrent(attempt)) fail(error)
@@ -2533,8 +2619,9 @@ class CarPlayController(
         return NcmUsbBridge.open(connection, function, onDiagnostic = ::connectionDiagnostic)
     }
 
-    private fun runStack(usbSession: Iap2UsbSession, ncm: NcmUsbBridge, attempt: WiredAttempt) {
+    private fun runStack(usbSession: Iap2UsbSession, device: UsbDevice, attempt: WiredAttempt) {
         phase = Phase.CONTROL
+        var ncmBridge: NcmUsbBridge? = null
         var ncmOwnedLocally = true
         try {
             if (!isWiredCurrent(attempt)) return
@@ -2544,76 +2631,19 @@ class CarPlayController(
                 return
             }
             debugLog("wired USBMUX host opened")
-            onStatus(CarPlayStatus.Pairing)
-            val pairingClient = LockdownPairingClient(mux)
-            val savedPairRecord = loadPairRecord()
-            var pairRecord = savedPairRecord ?: pairNewRecord(pairingClient, attempt)
-            debugLog(
-                if (savedPairRecord != null) {
-                    "wired using saved Lockdown pair record"
-                } else {
-                    "wired created a new Lockdown pair record"
-                },
-            )
-            onStatus(CarPlayStatus.ConnectingControl)
-            val carKitClient = LockdownCarKitClient(mux)
-            val carkit = try {
-                carKitClient.open(pairRecord, config.label)
-            } catch (error: Throwable) {
-                val rejection = rejectedPairRecordError(error)
-                if (savedPairRecord == null || rejection == null) throw error
-                debugLog("saved Lockdown pair record rejected by Lockdown error=$rejection; clearing and pairing again")
-                if (!isWiredCurrent(attempt)) return
-                clearPairRecord()
-                pairRecord = pairNewRecord(pairingClient, attempt)
-                carKitClient.open(pairRecord, config.label)
-            }
-            debugLog("wired com.apple.carkit.service stream opened")
-            val diagnosedCarkit = object : com.shilapi.xcertplay.transport.BlockingDuplexByteStream {
-                private val io = ConnectionIoDiagnostics(::connectionDiagnostic)
-                override fun send(data: ByteArray) {
-                    val started = System.nanoTime()
-                    var result = ConnectionIoDiagnostics.Result.FAILED
-                    try {
-                        carkit.send(data)
-                        result = ConnectionIoDiagnostics.Result.COMPLETED
-                    } finally {
-                        io.record(ConnectionIoDiagnostics.Operation.WRITE, result, elapsedMillis(started))
-                    }
-                }
-                override fun recv(maxBytes: Int, timeoutMillis: Long): ByteArray? {
-                    val started = System.nanoTime()
-                    var result = ConnectionIoDiagnostics.Result.FAILED
-                    try {
-                        return carkit.recv(maxBytes, timeoutMillis).also { bytes ->
-                            result = when {
-                                bytes == null -> ConnectionIoDiagnostics.Result.TIMED_OUT
-                                bytes.isEmpty() -> ConnectionIoDiagnostics.Result.ENDED
-                                else -> ConnectionIoDiagnostics.Result.COMPLETED
-                            }
-                        }
-                    } finally {
-                        io.record(ConnectionIoDiagnostics.Operation.READ, result, elapsedMillis(started))
-                    }
-                }
-                override fun close() {
-                    try { carkit.close() } finally { io.finish() }
-                }
-            }
-            val csm = Iap2Session.open(
-                diagnosedCarkit,
-                traceContext = "wired",
-                onTrace = ::debugLog,
-                onArtwork = ::onArtworkTransfer,
-            )
-            if (!publishWired(attempt) { this.csm = csm }) {
-                csm.close()
+            val openedNcm = openNcm(device)
+            if (!publishWired(attempt) { locallyOwnedNcm = openedNcm }) {
+                openedNcm.close()
                 return
             }
-            debugLog("wired iAP2 CSM channel opened")
+            ncmBridge = openedNcm
+            val ncm = openedNcm
 
             if (!isWiredCurrent(attempt)) return
-            val ncmHostMac = ncm.hostMac ?: config.hostMac
+            val ncmHostMac = openedNcm.hostMac ?: config.hostMac
+            ncm.enableStartupProbes(ncmHostMac, InetAddress.getByName(config.linkLocal).address) {
+                closed || wiredAttempt !== attempt || attempt.startupTimedOut || attempt.startupReady.get()
+            }
             debugLog("ncm using hostMac=${ncmHostMac.macString()}")
             val selector = WiredBackendSelector(config.wiredBackendPreference)
             val backend = selector.begin() ?: throw IllegalStateException("Wired backend attempt was already selected")
@@ -2704,6 +2734,10 @@ class CarPlayController(
                 return
             }
 
+            // The NCM data plane and AirPlay listener are ready before Lockdown starts. The phone
+            // can therefore begin IPv6 discovery while the control session is being negotiated.
+            val csm = openWiredControl(mux, attempt) ?: return
+
             val mfi = mfiSession?.client
                 ?: throw IphoneUsbException.DeviceUnavailable("MFi coprocessor client is unavailable")
             val endpoint = Iap2WiredCarPlayEndpoint(
@@ -2726,7 +2760,7 @@ class CarPlayController(
                 return WiredStartAgain.decide(
                     nowNanos = System.nanoTime(),
                     startSentAtNanos = wiredStartSentAtNanos ?: System.nanoTime(),
-                    linkOpenedAtNanos = opened, sessionActive = wiredSessionActive,
+                    linkOpenedAtNanos = opened, sessionActive = wiredSessionActive || attempt.startupReady.get(),
                     connectionAttemptSinceLinkOpened = wiredTcpAttempt == attempt ||
                         (opened != null && ncm.connectionAttemptSince(endpoint.airPlayPort, opened)),
                 )
@@ -2750,18 +2784,9 @@ class CarPlayController(
                         failWiredStartup(attempt)
                     }
                 },
-                secondRequestCanStillGoOut = { startAgain() != Iap2WiredControlClient.StartAgain.DONE },
-                onHold = {
-                    debugLog(
-                        "wired start: no AirPlay session ${WiredStartWatchdog.TIMEOUT_MILLIS / 1000} s " +
-                            "after carplay-start-session; holding the limit until " +
-                            "${WiredStartWatchdog.HELD_TIMEOUT_MILLIS / 1000} s for the second request; " +
-                            "NCM ${ncm.trafficSummary(endpoint.airPlayPort)}",
-                    )
-                },
             )
             wiredStartWatchdog = startWatchdog
-            if (wiredSessionActive) startWatchdog.sessionActive()
+            if (attempt.startupReady.get()) startWatchdog.terminate()
             debugLog(
                 "wired iAP2 runtime control starting " +
                     "location=${config.identification.locationInformationEnabled} " +
@@ -2785,7 +2810,6 @@ class CarPlayController(
                     }
                     if (message == Iap2WiredControlClient.START_SESSION_AGAIN_PROGRESS) {
                         connectionDiagnostic("USB Start resent")
-                        startWatchdog.startSessionSentAgain()
                     } else if (message.startsWith(START_SESSION_PROGRESS)) {
                         if (wiredStartSentAtNanos == null) {
                             val now = System.nanoTime()
@@ -2829,17 +2853,87 @@ class CarPlayController(
             captureWiredBackendCounters()
             wiredDiagnosticCountersProvider = null
             wiredStartWatchdog?.terminate()
-            if (ncmOwnedLocally) ncm.close()
-            if (locallyOwnedNcm === ncm) locallyOwnedNcm = null
+            if (ncmOwnedLocally) ncmBridge?.close()
+            if (locallyOwnedNcm === ncmBridge) locallyOwnedNcm = null
         }
+    }
+
+    /** Opens Lockdown and carkit only after NCM and its AirPlay listener are running. */
+    private fun openWiredControl(mux: Iap2UsbMuxHost, attempt: WiredAttempt): Iap2Session? {
+        if (!isWiredCurrent(attempt)) return null
+        onStatus(CarPlayStatus.Pairing)
+        val pairingClient = LockdownPairingClient(mux)
+        val savedPairRecord = loadPairRecord()
+        var pairRecord = savedPairRecord ?: pairNewRecord(pairingClient, attempt)
+        debugLog(if (savedPairRecord != null) "wired using saved Lockdown pair record"
+            else "wired created a new Lockdown pair record")
+        if (!isWiredCurrent(attempt)) return null
+        onStatus(CarPlayStatus.ConnectingControl)
+        val carKitClient = LockdownCarKitClient(mux)
+        val carkit = try {
+            carKitClient.open(pairRecord, config.label)
+        } catch (error: Throwable) {
+            val rejection = rejectedPairRecordError(error)
+            if (savedPairRecord == null || rejection == null) throw error
+            debugLog("saved Lockdown pair record rejected by Lockdown error=$rejection; clearing and pairing again")
+            if (!isWiredCurrent(attempt)) return null
+            clearPairRecord()
+            pairRecord = pairNewRecord(pairingClient, attempt)
+            carKitClient.open(pairRecord, config.label)
+        }
+        debugLog("wired com.apple.carkit.service stream opened")
+        val diagnosedCarkit = object : com.shilapi.xcertplay.transport.BlockingDuplexByteStream {
+            private val io = ConnectionIoDiagnostics(::connectionDiagnostic)
+            override fun send(data: ByteArray) {
+                val started = System.nanoTime()
+                var result = ConnectionIoDiagnostics.Result.FAILED
+                try { carkit.send(data); result = ConnectionIoDiagnostics.Result.COMPLETED }
+                finally { io.record(ConnectionIoDiagnostics.Operation.WRITE, result, elapsedMillis(started)) }
+            }
+            override fun recv(maxBytes: Int, timeoutMillis: Long): ByteArray? {
+                val started = System.nanoTime()
+                var result = ConnectionIoDiagnostics.Result.FAILED
+                try {
+                    return carkit.recv(maxBytes, timeoutMillis).also { bytes ->
+                        result = when {
+                            bytes == null -> ConnectionIoDiagnostics.Result.TIMED_OUT
+                            bytes.isEmpty() -> ConnectionIoDiagnostics.Result.ENDED
+                            else -> ConnectionIoDiagnostics.Result.COMPLETED
+                        }
+                    }
+                } finally { io.record(ConnectionIoDiagnostics.Operation.READ, result, elapsedMillis(started)) }
+            }
+            override fun close() { try { carkit.close() } finally { io.finish() } }
+        }
+        val session = Iap2Session.open(
+            diagnosedCarkit,
+            traceContext = "wired",
+            onTrace = ::debugLog,
+            onArtwork = ::onArtworkTransfer,
+        )
+        if (!publishWired(attempt) { csm = session }) {
+            session.close()
+            return null
+        }
+        debugLog("wired iAP2 CSM channel opened")
+        return session
     }
 
     private fun failWiredStartup(attempt: WiredAttempt) {
         if (!isWiredCurrent(attempt)) return
         synchronized(wirelessResourceLock) {
-            if (closed || wiredAttempt != attempt || wiredSessionActive) return
+            if (closed || wiredAttempt != attempt || attempt.startupReady.get()) return
+            attempt.startupTimedOut = true
             if (wiredDirectAttempt) WiredSessionMemory.directFailed(attempt.enumeration, System.nanoTime())
-            fail(IphoneUsbException.TimedOut("The iPhone did not open CarPlay over USB in time"))
+            fail(
+                WirelessStartupException(
+                    WirelessStartupFailure.WIRED_START_TIMEOUT,
+                    "The iPhone did not open an AirPlay session over USB within ${WiredStartWatchdog.TIMEOUT_MILLIS / 1000} seconds",
+                ),
+            )
+            // The failure is reported before close invalidates queued UI statuses. Closing is
+            // independent of the UI's decision to retry, including when the menu is open.
+            mainHandler.post { close() }
         }
     }
 
@@ -3439,6 +3533,7 @@ class CarPlayController(
                 mac = hostMac,
                 ipv6 = linkLocal.address,
                 linkId = "wired-$diagnosticAttempt",
+                onCreated = { wiredUserspaceNetwork = it },
             )
             network = ownedNetwork
             wiredDiagnosticCountersProvider = ownedNetwork

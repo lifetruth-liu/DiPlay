@@ -25,10 +25,15 @@ internal class LwipSessionNetwork private constructor(
         validate(local); return LwipUdpEndpoint.bind(runner, local)
     }
     override fun close() {
-        closed.set(true)
-        // Repeated calls may finish a previous bounded join. Only the owner destroys the core.
+        if (closed.compareAndSet(false, true)) {
+            val drained = runner.awaitOutputDrained(GRACEFUL_TX_DRAIN_MILLIS)
+            android.util.Log.i(TAG, "wired graceful TCP output drain completed=$drained timeoutMs=$GRACEFUL_TX_DRAIN_MILLIS")
+        }
         runner.close()
     }
+
+    internal fun awaitReleased(timeoutMillis: Long): Boolean = runner.awaitReleased(timeoutMillis)
+    internal fun releaseFailed(): Boolean = runner.releaseFailed()
 
     override fun backendRuntimeCounters(): BackendRuntimeCounters {
         val state = runner.snapshot()
@@ -49,26 +54,34 @@ internal class LwipSessionNetwork private constructor(
         )
     }
     companion object {
+        private const val TAG = "xcertplay-usb"
+        private const val GRACEFUL_TX_DRAIN_MILLIS = 500L
         fun start(
             runner: LwipPrototype,
             linkId: String,
             frameCounters: BackendRuntimeCountersProvider? = null,
+            onCreated: (LwipSessionNetwork) -> Unit = {},
         ): LwipSessionNetwork = try {
             require(linkId.isNotBlank())
+            val network = LwipSessionNetwork(runner, linkId, frameCounters)
+            onCreated(network)
             runner.start()
-            LwipSessionNetwork(runner, linkId, frameCounters)
+            network
         } catch (error: Throwable) {
             runner.close()
             if (error is OutOfMemoryError) throw BackendFailure(BackendFailure.Kind.RESOURCE_LIMIT, error)
             throw error
         }
-        fun native(port: EthernetFramePort, mac: ByteArray, ipv6: ByteArray, linkId: String, mtu: Int = 1500): LwipSessionNetwork {
+        fun native(
+            port: EthernetFramePort, mac: ByteArray, ipv6: ByteArray, linkId: String, mtu: Int = 1500,
+            onCreated: (LwipSessionNetwork) -> Unit = {},
+        ): LwipSessionNetwork {
             require(mac.size == 6 && ipv6.size == 16 && mtu in 1280..1500 && linkId.isNotBlank())
             val ownedMac = mac.copyOf(); val ownedIp = ipv6.copyOf(); val clock = coreCommandClock()
             val runner = LwipPrototype(port, commandClock = clock) {
                 NativePrototypeCore.create(ownedMac, ownedIp, mtu, echoServices = false, clockMillis = clock::nowMillis)
             }
-            return start(runner, linkId, port as? BackendRuntimeCountersProvider)
+            return start(runner, linkId, port as? BackendRuntimeCountersProvider, onCreated)
         }
     }
 }

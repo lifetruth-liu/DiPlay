@@ -57,6 +57,7 @@ class LockdownCarKitClient(
 
         val secureLockdown = LockdownPlistChannel(sessionTls)
         var serviceStream: BlockingDuplexByteStream? = null
+        var lockdownTransferred = false
         try {
             val response = secureLockdown.request(
                 LockdownPlistValue.Dictionary(
@@ -92,6 +93,7 @@ class LockdownCarKitClient(
             serviceStream = readyStream
             val ownedStream = CarkitServiceStream(readyStream, secureLockdown)
             serviceStream = null
+            lockdownTransferred = true
             return ownedStream
         } finally {
             if (serviceStream != null) {
@@ -100,6 +102,8 @@ class LockdownCarKitClient(
                 } finally {
                     secureLockdown.close()
                 }
+            } else if (!lockdownTransferred) {
+                secureLockdown.close()
             }
         }
     }

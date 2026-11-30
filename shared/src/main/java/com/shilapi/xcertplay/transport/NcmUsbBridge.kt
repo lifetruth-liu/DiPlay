@@ -39,6 +39,9 @@ class NcmUsbBridge internal constructor(
     private var sequence = 0
     private var loggedWriteTimeout = false
     private var bulkOutAccepted = false
+    @Volatile private var startupProbes: List<ByteArray> = emptyList()
+    private var startupProbeIndex = 0
+    private var startupCancelled: () -> Boolean = { false }
     @Volatile private var notReadyFrames = 0L
     @Volatile private var sentFrames = 0L
     @Volatile private var shortWriteCount = 0L
@@ -133,14 +136,20 @@ class NcmUsbBridge internal constructor(
         val writeDuration = System.nanoTime() - writeStarted
         // A detach/close may have completed while bulkTransfer was in flight.
         var readyDiagnostic: String? = null
+        var linkOpenedDiagnostic: String? = null
         val result = synchronized(stateLock) {
             checkOpenLocked()
             val firstAccepted = !bulkOutAccepted && transferred == block.size
             completeSendLocked(transferred, block.size).also {
-                if (firstAccepted) readyDiagnostic = "NCM bulk-out ready after $notReadyFrames dropped frames"
+                if (firstAccepted) {
+                    readyDiagnostic = "NCM bulk-out ready after $notReadyFrames dropped frames"
+                    linkOpenedDiagnostic =
+                        "NCM link open: complete bulk-out accepted after $notReadyFrames short-timeout probes"
+                }
             }
         }
         readyDiagnostic?.let { message -> runCatching { onDiagnostic(message) } }
+        linkOpenedDiagnostic?.let { message -> runCatching { onDiagnostic(message) } }
         transferDiagnostics.write(block.size, transferred, writeTimeout, writeDuration, frame)?.let(::emitDiagnostic)
         return result
     }
@@ -201,17 +210,42 @@ class NcmUsbBridge internal constructor(
     /** Whether the iPhone tried to connect to [port] at or after [sinceNanos]; see [NcmTrafficCounter]. */
     fun connectionAttemptSince(port: Int, sinceNanos: Long): Boolean = traffic.connectionAttemptSince(port, sinceNanos)
 
+    /** Installed before the selected backend starts its only NCM receive worker. */
+    internal fun enableStartupProbes(hostMac: ByteArray, hostIp: ByteArray, isCancelled: () -> Boolean) =
+        synchronized(writeLock) {
+            startupProbes = EthernetIpv6Codec.ncmStartupProbes(hostMac, hostIp)
+            startupCancelled = isCancelled
+        }
+
+    private fun sendStartupProbe(): Boolean = synchronized(writeLock) {
+        if (startupProbes.isEmpty()) return false
+        if (startupCancelled()) {
+            startupProbes = emptyList()
+            startupCancelled = { false }
+            return false
+        }
+        val probe = startupProbes[startupProbeIndex]
+        startupProbeIndex = (startupProbeIndex + 1) % startupProbes.size
+        val result = sendLocked(probe, NOT_READY_WRITE_TIMEOUT_MILLIS)
+        if (result is NcmSendResult.Failed) throw result.cause
+        true
+    }
+
     /**
      * Returns the next complete Ethernet frame, or null when [timeoutMillis] elapses without one.
      * USB reads may split or coalesce NTB blocks; this method reassembles whole blocks internally.
      */
     fun recv(timeoutMillis: Long): ByteArray? {
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
+        // Use the same serialized OUT path as backend traffic. A short IN slice keeps
+        // solicitations going during Lockdown even when the phone has not sent anything.
+        val waitMillis = if (startupProbes.isNotEmpty() && sendStartupProbe())
+            minOf(timeoutMillis, NOT_READY_WRITE_TIMEOUT_MILLIS.toLong()) else timeoutMillis
         synchronized(readLock) {
             checkOpen()
             if (frames.isNotEmpty()) return pollFrame()
 
-            val deadline = System.nanoTime() + timeoutMillis * NANOS_PER_MILLISECOND
+            val deadline = System.nanoTime() + waitMillis * NANOS_PER_MILLISECOND
             while (true) {
                 drainFrames()
                 if (frames.isNotEmpty()) return pollFrame()

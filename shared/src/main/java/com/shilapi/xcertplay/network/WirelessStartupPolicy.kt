@@ -13,7 +13,7 @@ object WirelessStartupPolicy {
 }
 
 enum class WirelessStartupFailure {
-    HOTSPOT_NOT_READY, FIRST_TCP_TIMEOUT, HOTSPOT_CONFIGURATION,
+    HOTSPOT_NOT_READY, FIRST_TCP_TIMEOUT, WIRED_START_TIMEOUT, HOTSPOT_CONFIGURATION,
 
     /** The head unit's Android Bluetooth accepts connections that reach no phone. */
     BLUETOOTH_UNUSABLE,

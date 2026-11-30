@@ -343,13 +343,53 @@ class LwipPrototypeTest {
         assertTrue(core.received.await(2, TimeUnit.SECONDS))
         prototype.requestStop()
         assertFalse(prototype.awaitStopped(30))
+        assertFalse(prototype.awaitReleased(0))
         assertEquals(0, core.closes.get())
         assertEquals(LwipPrototype.State.STOPPING, prototype.snapshot().state)
         core.inputGate!!.countDown()
         assertTrue(prototype.awaitStopped(2_000))
+        assertTrue(prototype.awaitReleased(0))
         assertEquals(1, core.closes.get())
         assertEquals(0, prototype.snapshot().rxQueuedBytes)
         assertEquals(0, prototype.snapshot().txQueuedBytes)
+    }
+
+    @Test fun aUsbCloseFailureDoesNotCertifyResourceRelease() {
+        val port = Port().apply { closeFailure = IllegalStateException("USB close failed") }
+        val core = Core(emptyList())
+        val prototype = LwipPrototype(port) { core.also { it.owner = Thread.currentThread() } }
+        prototype.start()
+        prototype.close()
+        assertTrue(prototype.awaitStopped(0))
+        assertFalse(prototype.awaitReleased(0))
+    }
+
+    @Test fun localOutputDrainWaitsForUsbAndRejectsAnUnsentFrame() {
+        val port = Port().apply {
+            sendGate = CountDownLatch(1)
+            results.put(NcmSendResult.NotReady)
+        }
+        val core = Core(listOf(frame(1)))
+        val prototype = LwipPrototype(port) { core.also { it.owner = Thread.currentThread() } }
+        try {
+            prototype.start()
+            assertTrue(port.sending.await(2, TimeUnit.SECONDS))
+            assertFalse(prototype.awaitOutputDrained(10, quietMillis = 0))
+            val released = CountDownLatch(1)
+            val waiter = Thread {
+                // Let the drain observe the still-in-flight send before returning NotReady.
+                released.countDown()
+                Thread.sleep(30)
+                port.sendGate!!.countDown()
+            }.apply { start() }
+            assertTrue(released.await(2, TimeUnit.SECONDS))
+            assertFalse(prototype.awaitOutputDrained(500))
+            waiter.join(2_000)
+            assertEquals(1L, prototype.snapshot().txNotReady)
+        } finally {
+            port.sendGate!!.countDown()
+            prototype.close()
+        }
     }
 
     @Test fun preparationFailureClosesOwnedPortAndCannotBeRestarted() {

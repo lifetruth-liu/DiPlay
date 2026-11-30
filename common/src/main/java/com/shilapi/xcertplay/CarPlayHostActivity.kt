@@ -131,6 +131,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -638,7 +639,7 @@ open class CarPlayHostActivity : ComponentActivity() {
     private val activeScreenStreamTypes = mutableSetOf<Int>()
     private var handshakeResetInProgress = false
     private var startAfterHandshakeReset = false
-    private var restartGeneration = 0
+    @Volatile private var restartGeneration = 0
     private var reconnectScheduled = false
     // The scheduled retry, and whether its failure asked the driver to turn Bluetooth on. Bluetooth
     // turning on then runs it at once, instead of after a back-off of up to 30 s.
@@ -6097,9 +6098,19 @@ open class CarPlayHostActivity : ComponentActivity() {
         lossSinceControlRunning = true
         if (menuOpen) recoveryPendingAfterMenu = true
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress || startupRetryStopped) return
-        if (reconnectScheduled) return
-        val startupDelay = if (startupFailure != null && startupFailure.retryable)
-            startupRetryBudget.nextDelayMillis() else null
+        val wiredStartupTimedOut = startupFailure == WirelessStartupFailure.WIRED_START_TIMEOUT
+        if (reconnectScheduled) {
+            if (!wiredStartupTimedOut) return
+            pendingReconnect?.let(mainHandler::removeCallbacks)
+            pendingReconnect = null
+            reconnectScheduled = false
+            reconnectWaitsForBluetooth = false
+        }
+        val startupDelay = if (wiredStartupTimedOut) {
+            startupRetryBudget.nextWiredDelayMillis()
+        } else if (startupFailure != null && startupFailure.retryable) {
+            startupRetryBudget.nextDelayMillis()
+        } else null
         if (startupFailure != null && startupDelay == null) {
             startupRetryStopped = true
             startupRetryButton?.visibility = View.VISIBLE
@@ -6116,7 +6127,15 @@ open class CarPlayHostActivity : ComponentActivity() {
                 setConnectionStage("$reason\n${getString(R.string.wireless_startup_retries_exhausted)}",
                     "$englishReason\n${englishResources.getString(R.string.wireless_startup_retries_exhausted)}")
             }
-            appendLog("wireless startup recovery stopped generation=$restartGeneration reason=$startupFailure retries=${startupRetryBudget.retries}")
+            if (wiredStartupTimedOut) {
+                appendLog("wired startup recovery stopped generation=$restartGeneration retries=${startupRetryBudget.wiredRetries}")
+            } else {
+                appendLog("wireless startup recovery stopped generation=$restartGeneration reason=$startupFailure retries=${startupRetryBudget.retries}")
+            }
+            return
+        }
+        if (wiredStartupTimedOut) {
+            restartCarPlay("Reconnecting after $reason", afterReleaseDelayMillis = checkNotNull(startupDelay))
             return
         }
         reconnectScheduled = true
@@ -6161,7 +6180,9 @@ open class CarPlayHostActivity : ComponentActivity() {
     }
 
     /** Full-stack fallback when an AirPlay-only reconnect is unavailable. */
-    private fun restartCarPlay(reason: String) {
+    private fun restartCarPlay(reason: String) = restartCarPlay(reason, afterReleaseDelayMillis = 0)
+
+    private fun restartCarPlay(reason: String, afterReleaseDelayMillis: Long) {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress) return
         val size = activeDisplaySize ?: return
@@ -6190,22 +6211,47 @@ open class CarPlayHostActivity : ComponentActivity() {
         teardownExecutor.execute {
             val started = System.nanoTime()
             oldController?.close()
-            val completed = oldController?.awaitClosed(CONTROLLER_CLOSE_TIMEOUT_MILLIS) ?: true
+            var completed = oldController?.awaitClosed(CONTROLLER_CLOSE_TIMEOUT_MILLIS) ?: true
+            var waitingForReleaseLogged = false
+            while (!completed && oldController?.usesWiredUsb() == true &&
+                !shuttingDown.get() && generation == restartGeneration) {
+                if (!waitingForReleaseLogged) {
+                    waitingForReleaseLogged = true
+                    AsyncDiagnosticLog.append(
+                        diagnosticLog,
+                        "${CarPlayController.CONNECTION_DIAGNOSTIC_PREFIX} generation=$generation " +
+                            "restart waiting for previous USB resources to release",
+                    )
+                }
+                completed = oldController?.awaitClosed(CONTROLLER_CLOSE_TIMEOUT_MILLIS) ?: true
+                if (!completed) {
+                    try { Thread.sleep(500) } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
+                }
+            }
+            val releaseWaitEnded = System.nanoTime()
             AsyncDiagnosticLog.append(
                 diagnosticLog,
                 "${CarPlayController.CONNECTION_DIAGNOSTIC_PREFIX} generation=$generation " +
-                    "restart teardownWaitCompleted=$completed " +
+                    "restart resourcesReleased=$completed " +
                     "elapsedMs=${((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(0)}",
             )
             oldSink?.let(::closeRetiringSink)
-            runOnUiThread {
-                if (!shuttingDown.get() && generation == restartGeneration) {
+            val canRestart = completed || oldController?.usesWiredUsb() != true
+            val afterRelease = Runnable {
+                if (canRestart && !shuttingDown.get() && generation == restartGeneration) {
                     handshakeResetInProgress = false
                     // The display can rotate again while the old stack is closing. Use the
                     // latest accepted size, and wait for any pending resize to settle first.
                     maybeStartCarPlay()
                 }
             }
+            val remainingMillis = afterReleaseDelayMillis -
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - releaseWaitEnded)
+            if (remainingMillis > 0) mainHandler.postDelayed(afterRelease, remainingMillis)
+            else mainHandler.post(afterRelease)
         }
     }
 
@@ -6991,6 +7037,7 @@ open class CarPlayHostActivity : ComponentActivity() {
             else -> when (startupFailure) {
                 WirelessStartupFailure.HOTSPOT_NOT_READY -> res.getString(R.string.hotspot_network_not_ready)
                 WirelessStartupFailure.FIRST_TCP_TIMEOUT -> res.getString(R.string.first_tcp_timeout)
+                WirelessStartupFailure.WIRED_START_TIMEOUT -> message
                 WirelessStartupFailure.WIFI_DIRECT_BESIDE_HOTSPOT -> res.getString(R.string.wifi_direct_refused_beside_hotspot)
                 else -> res.getString(R.string.status_failed, message)
             }

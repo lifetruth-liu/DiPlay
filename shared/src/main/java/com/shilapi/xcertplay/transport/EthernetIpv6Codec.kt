@@ -71,6 +71,36 @@ object EthernetIpv6Codec {
         )
     }
 
+    /** Router and neighbor solicitations used to open the CarPlay NCM data link. */
+    internal fun ncmStartupProbes(hostMac: ByteArray, hostIp: ByteArray): List<ByteArray> {
+        require(hostMac.size == MAC_BYTES && hostIp.size == 16)
+        val routers = ByteArray(16).apply { this[0] = 0xff.toByte(); this[1] = 2; this[15] = 2 }
+        val solicitedNode = routers.copyOf().apply {
+            this[11] = 1
+            this[12] = 0xff.toByte()
+            hostIp.copyInto(this, 13, 13)
+        }
+        fun solicitation(type: Int, destination: ByteArray, target: ByteArray): ByteArray {
+            val payloadBytes = 16 + target.size
+            val packet = ByteArray(IPV6_HEADER_BYTES + payloadBytes)
+            packet[0] = 0x60
+            putU16(packet, IPV6_PAYLOAD_LENGTH_OFFSET, payloadBytes)
+            packet[IPV6_NEXT_HEADER_OFFSET] = ICMPV6_NEXT_HEADER.toByte()
+            packet[7] = 0xff.toByte()
+            hostIp.copyInto(packet, IPV6_SOURCE_OFFSET)
+            destination.copyInto(packet, IPV6_DESTINATION_OFFSET)
+            packet[IPV6_HEADER_BYTES] = type.toByte()
+            target.copyInto(packet, IPV6_HEADER_BYTES + 8)
+            val optionOffset = IPV6_HEADER_BYTES + 8 + target.size
+            packet[optionOffset] = 1
+            packet[optionOffset + 1] = 1
+            hostMac.copyInto(packet, optionOffset + 2)
+            writeIcmpv6Checksum(packet)
+            return build(hostMac, checkNotNull(multicastDestinationMac(packet)), packet)
+        }
+        return listOf(solicitation(133, routers, ByteArray(0)), solicitation(135, solicitedNode, hostIp))
+    }
+
     /**
      * A TUN interface has no layer-2 address, so Android emits Neighbor Advertisements without a
      * Target Link-Layer Address option. Add the option required by the Ethernet peer and repair

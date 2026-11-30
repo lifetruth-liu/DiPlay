@@ -10,6 +10,7 @@ import java.util.concurrent.TimeoutException
 import com.shilapi.xcertplay.network.backend.NcmFramePort
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -28,6 +29,24 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
     shadows = [NcmFramingConnectionShadow::class, NcmFramingRequestShadow::class])
 class NcmUsbBridgeFramingTest {
     @Before fun reset() { NcmFramingReplay.reset() }
+
+    @Test fun receiveWorkerAlternatesShortStartupProbesUntilStartupCompletes() {
+        val mac = byteArrayOf(2, 0, 0, 0, 0, 2)
+        val ip = ByteArray(16).apply { this[0] = 0xfe.toByte(); this[1] = 0x80.toByte(); this[15] = 2 }
+        val incoming = ByteArray(14)
+        var finished = false
+        repeat(3) { NcmFramingReplay.chunks.add(Ntb16Codec.build(incoming, it)) }
+        withBridge { ncm ->
+            ncm.enableStartupProbes(mac, ip) { finished }
+            assertArrayEquals(incoming, ncm.recv(100))
+            assertArrayEquals(incoming, ncm.recv(100))
+            assertNull(ncm.linkOpenedAtNanos)
+            finished = true
+            assertArrayEquals(incoming, ncm.recv(100))
+        }
+        assertEquals(listOf(20, 20), NcmFramingReplay.writeTimeouts)
+        assertEquals(listOf(133, 135), NcmFramingReplay.outgoing.map { it[54].toInt() and 0xff })
+    }
 
     @Test fun aConfiguredReceiveBudgetRejectsExcessDatagramsInsideOneBlock() {
         val block = Ntb16Codec.build(ByteArray(14), 1)
@@ -220,10 +239,15 @@ class NcmUsbBridgeFramingTest {
 
 object NcmFramingReplay {
     val chunks = ArrayDeque<ByteArray>()
+    val outgoing = mutableListOf<ByteArray>()
+    val writeTimeouts = mutableListOf<Int>()
     var request: UsbRequest? = null
     var buffer: ByteBuffer? = null
     var completions = 0
-    fun reset() { chunks.clear(); request = null; buffer = null; completions = 0 }
+    fun reset() {
+        chunks.clear(); outgoing.clear(); writeTimeouts.clear()
+        request = null; buffer = null; completions = 0
+    }
 }
 
 @Implements(UsbRequest::class)
@@ -241,6 +265,12 @@ class NcmFramingRequestShadow {
 
 @Implements(UsbDeviceConnection::class)
 class NcmFramingConnectionShadow {
+    @Implementation fun bulkTransfer(endpoint: UsbEndpoint, buffer: ByteArray, length: Int, timeout: Int): Int {
+        NcmFramingReplay.outgoing.addAll(Ntb16Codec.parse(buffer.copyOf(length)))
+        NcmFramingReplay.writeTimeouts += timeout
+        return -1
+    }
+
     @Implementation fun requestWait(timeoutMillis: Long): UsbRequest {
         val chunk = NcmFramingReplay.chunks.pollFirst() ?: throw TimeoutException()
         NcmFramingReplay.buffer!!.put(chunk)

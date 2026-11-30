@@ -28,6 +28,7 @@ data class AirPlayDeviceInfo(
 /** Session lifecycle and command callbacks for the driver/UI layer. */
 interface AirPlaySessionListener {
     fun onTcpAccepted(event: AirPlayTcpAccepted) {}
+    fun onPairVerified(session: AirPlaySession) {}
     fun onSessionActive(session: AirPlaySession) {}
     fun onSessionEnded(session: AirPlaySession) {}
     fun onVideoFrameRendered(session: AirPlaySession) {}
@@ -497,6 +498,7 @@ class AirPlaySession private constructor(
                 accumulated += plaintext
                 val parsed = RtspMessage.parseMessages(accumulated)
                 accumulated = parsed.rest
+                val verifiedBeforeRequests = pairVerify.isVerified
                 for (request in parsed.messages) {
                     val cseq = request.headers["cseq"] ?: "-"
                     val path = request.path.lowercase()
@@ -543,6 +545,7 @@ class AirPlaySession private constructor(
                     }
                 }
                 output.flush()
+                if (!verifiedBeforeRequests && pairVerify.isVerified) listener.onPairVerified(this)
                 notifySetupResponseSent()
             }
         } catch (error: Exception) {

@@ -14,9 +14,11 @@ import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.media.AndroidMediaSink
 import com.shilapi.xcertplay.media.CarPlayNowPlaying
 import com.shilapi.xcertplay.media.CarPlayVideoLayout
+import com.shilapi.xcertplay.network.WirelessStartupFailure
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
+import com.shilapi.xcertplay.orchestration.ConnectionFailureCause
 import com.shilapi.xcertplay.orchestration.MfiTarget
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
 import com.shilapi.xcertplay.transport.Iap2IdentificationConfig
@@ -29,7 +31,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.MockedConstruction
+import org.mockito.Mockito.anyLong
+import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockConstruction
+import org.mockito.Mockito.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -448,6 +453,32 @@ class CarPlayHostDisplaySizeTest {
         assertNull(getField("controller"))
         assertNull(getField("sessionDisplay"))
         assertFalse(getField("handshakeResetInProgress") as Boolean)
+    }
+
+    @Test @Config(sdk = [30]) fun wiredStartupRetryDelayBeginsAfterOldControllerReleases() {
+        allowStartup()
+        startSession()
+        val previous = mock(CarPlayController::class.java)
+        org.mockito.Mockito.`when`(previous.usesWiredUsb()).thenReturn(true)
+        org.mockito.Mockito.`when`(previous.awaitClosed(anyLong())).thenReturn(false, true)
+        setField("controller", previous)
+        activity.javaClass.getDeclaredMethod(
+            "reconnectAfterLoss", String::class.java, WirelessStartupFailure::class.java,
+            String::class.java, ConnectionFailureCause::class.java,
+        ).apply { isAccessible = true }.invoke(
+            activity, "Wired startup timed out", WirelessStartupFailure.WIRED_START_TIMEOUT,
+            "Wired startup timed out", null,
+        )
+        assertNull(getField("controller"))
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idleFor(Duration.ofSeconds(2))
+        assertTrue(controllerConstruction.constructed().isEmpty())
+        finishTeardown()
+        verify(previous).close()
+        looper.idleFor(Duration.ofMillis(999))
+        assertTrue(controllerConstruction.constructed().isEmpty())
+        looper.idleFor(Duration.ofMillis(1))
+        assertEquals(1, controllerConstruction.constructed().size)
     }
 
     @Test fun initialSizeDetectionKeepsTheNormalStartupPath() {

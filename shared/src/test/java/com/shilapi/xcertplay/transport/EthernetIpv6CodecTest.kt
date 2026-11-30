@@ -7,6 +7,28 @@ import org.junit.Test
 
 class EthernetIpv6CodecTest {
     @Test
+    fun startupProbesUseTheSameAddressesAndPayloadAsThePythonNcmLoop() {
+        val mac = byteArrayOf(2, 0, 0, 0, 0, 2)
+        val ip = ByteArray(16).also { it[0] = 0xfe.toByte(); it[1] = 0x80.toByte(); it[15] = 2 }
+        val (rs, ns) = EthernetIpv6Codec.ncmStartupProbes(mac, ip).map {
+            requireNotNull(EthernetIpv6Codec.parseIpv6(it))
+        }
+        val routers = ByteArray(16).also { it[0] = 0xff.toByte(); it[1] = 2; it[15] = 2 }
+        val solicitedNode = routers.copyOf().also { it[11] = 1; it[12] = 0xff.toByte() }
+        for ((frame, destination, type) in listOf(Triple(rs, routers, 133), Triple(ns, solicitedNode, 135))) {
+            assertArrayEquals(mac, frame.sourceMac)
+            assertArrayEquals(ip, frame.ipv6.copyOfRange(8, 24))
+            assertArrayEquals(destination, frame.ipv6.copyOfRange(24, 40))
+            assertArrayEquals(EthernetIpv6Codec.multicastDestinationMac(frame.ipv6), frame.destinationMac)
+            assertEquals(255, frame.ipv6[7].toInt() and 0xff)
+            assertEquals(type, frame.ipv6[40].toInt() and 0xff)
+            assertArrayEquals(byteArrayOf(1, 1) + mac, frame.ipv6.takeLast(8).toByteArray())
+            assertEquals(0xffff, ipv6IcmpChecksumSum(frame.ipv6))
+        }
+        assertArrayEquals(ip, ns.ipv6.copyOfRange(48, 64))
+    }
+
+    @Test
     fun `maps IPv6 multicast destination to Ethernet multicast`() {
         val packet = ByteArray(40)
         packet[0] = 0x60

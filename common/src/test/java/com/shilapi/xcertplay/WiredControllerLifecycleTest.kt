@@ -166,15 +166,26 @@ class WiredControllerLifecycleTest {
         assertNull(memoryField(enumeration, "directFailureAtNanos"))
     }
 
-    @Test fun activeSessionWinsAgainstInFlightStartupTimeout() {
+    @Test fun verifiedSessionWinsAgainstInFlightStartupTimeoutBeforeRecord() {
         val controller = preparing(attach())
         ReflectionHelpers.setField(controller, "wiredDirectAttempt", true)
-        ReflectionHelpers.setField(controller, "wiredSessionActive", true)
         val attempt = ReflectionHelpers.getField<Any>(controller, "wiredAttempt")
+        val listener = ReflectionHelpers.callInstanceMethod<AirPlaySessionListener>(controller, "wiredSessionListener")
+        listener.onPairVerified(mock(AirPlaySession::class.java))
         ReflectionHelpers.callInstanceMethod<Unit>(controller, "failWiredStartup", ClassParameter.from(attempt.javaClass, attempt))
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(memoryField(enumeration(controller), "directFailureAtNanos"))
         assertTrue(statuses.none { it is CarPlayStatus.Failed })
+    }
+
+    @Test fun startupTimeoutClosesTheAttemptEvenWithoutAnActivityRetry() {
+        val controller = preparing(attach())
+        val attempt = ReflectionHelpers.getField<Any>(controller, "wiredAttempt")
+        ReflectionHelpers.callInstanceMethod<Unit>(controller, "failWiredStartup", ClassParameter.from(attempt.javaClass, attempt))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(statuses.any { it is CarPlayStatus.Failed })
+        assertTrue(controller.isClosed())
+        assertTrue(controller.awaitClosed(2000))
     }
 
     @Test fun latePermissionDenialCannotFailAnAlreadyOpenedGeneration() {
@@ -252,16 +263,23 @@ class WiredControllerLifecycleTest {
         doThrow(IllegalStateException("close incomplete")).`when`(ncm).close()
         ReflectionHelpers.setField(controller, "locallyOwnedNcm", ncm)
         controller.close()
-        assertTrue(controller.awaitClosed(2000))
+        assertFalse(controller.awaitClosed(2000))
         assertNull(releasedAt(enumeration(controller)))
+        controllers.remove(controller)
     }
 
     @Test fun incompleteWorkerTerminationDoesNotReleaseTheRecoveryBarrier() {
         val controller = preparing(attach())
-        ReflectionHelpers.setField(controller, "executor", QueuedExecutor(terminates = false))
-        controller.close()
-        assertTrue(controller.awaitClosed(2000))
-        assertNull(releasedAt(enumeration(controller)))
+        val worker = QueuedExecutor(terminates = false)
+        ReflectionHelpers.setField(controller, "executor", worker)
+        try {
+            controller.close()
+            assertFalse(controller.awaitClosed(50))
+            assertNull(releasedAt(enumeration(controller)))
+        } finally {
+            worker.terminates = true
+            assertTrue(controller.awaitClosed(2000))
+        }
     }
 
     @Test fun completedTeardownReleasesTheRecoveryBarrier() {
@@ -413,8 +431,8 @@ class WiredControllerLifecycleTest {
         ReflectionHelpers.setField(this, "mConfigurations", emptyArray<UsbConfiguration>())
     }
 
-    private class QueuedExecutor(private val terminates: Boolean = true) : AbstractExecutorService() {
-        private var stopped = false
+    private class QueuedExecutor(@Volatile var terminates: Boolean = true) : AbstractExecutorService() {
+        @Volatile private var stopped = false
         private val queue = ArrayDeque<Runnable>()
         override fun execute(command: Runnable) { if (!stopped) queue.addLast(command) }
         override fun shutdown() { stopped = true; queue.clear() }

@@ -35,6 +35,7 @@ internal object ConnectionFailureGuidance {
             WirelessStartupFailure.HOTSPOT_NOT_READY,
             WirelessStartupFailure.HOTSPOT_CONFIGURATION -> return network(mode)
             WirelessStartupFailure.FIRST_TCP_TIMEOUT -> return iphoneWifi(mode)
+            WirelessStartupFailure.WIRED_START_TIMEOUT -> return R.string.connection_help_usb
             null -> Unit
         }
 

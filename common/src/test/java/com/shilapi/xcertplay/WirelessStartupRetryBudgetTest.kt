@@ -29,4 +29,13 @@ class WirelessStartupRetryBudgetTest {
         assertTrue(budget.resetIfStable(two, 130_000))
         assertEquals(0, budget.retries)
     }
+
+    @Test fun wiredStartupAllowsOneOneSecondRetryAndManualRetryResetsIt() {
+        val budget = WirelessStartupRetryBudget()
+        assertEquals(1_000L, budget.nextWiredDelayMillis())
+        assertNull(budget.nextWiredDelayMillis())
+        assertEquals(1, budget.wiredRetries)
+        budget.manualRetry()
+        assertEquals(1_000L, budget.nextWiredDelayMillis())
+    }
 }

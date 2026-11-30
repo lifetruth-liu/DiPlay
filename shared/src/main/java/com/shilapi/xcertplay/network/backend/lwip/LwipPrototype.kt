@@ -4,6 +4,7 @@ import com.shilapi.xcertplay.network.backend.BackendFailure
 import com.shilapi.xcertplay.network.backend.EthernetFramePort
 import com.shilapi.xcertplay.network.backend.MonotonicClock
 import com.shilapi.xcertplay.transport.NcmSendResult
+import com.shilapi.xcertplay.transport.IphoneUsbException
 import java.io.Closeable
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
@@ -68,6 +69,10 @@ class LwipPrototype(
     private val tx = ArrayDeque<ByteArray>()
     private var rxBytes = 0
     private var txBytes = 0
+    private var txInFlight = false
+    private var txDrainRequested = 0L
+    private var txDrainReady = 0L
+    private var txFailed = 0L
     private var rxQueueHighWaterBytes = 0
     private var rxQueueHighWaterFrames = 0
     private var txQueueHighWaterBytes = 0
@@ -88,6 +93,8 @@ class LwipPrototype(
     private var closeThread: Thread? = null
     private var inlineCloseInProgress = false
     private var inlineClosePendingForCore = false
+    private var portClosed = false
+    private var coreCloseFailed = false
 
     fun snapshot(): Snapshot = synchronized(signal) {
         val commandState = commands.snapshot()
@@ -187,7 +194,7 @@ class LwipPrototype(
             // defer emergency inline close until after core.close().
             try {
                 val thread = worker("lwip-usb-close") {
-                    try { port.close() } catch (closeError: Throwable) {
+                    try { closePort() } catch (closeError: Throwable) {
                         stop(BackendFailure(BackendFailure.Kind.USB_IO, closeError))
                     }
                 }
@@ -229,7 +236,7 @@ class LwipPrototype(
 
     private fun closePortInline() {
         try {
-            port.close()
+            closePort()
         } catch (closeError: Throwable) {
             synchronized(signal) { recordFailureLocked(BackendFailure(BackendFailure.Kind.USB_IO, closeError)) }
         } finally {
@@ -238,6 +245,11 @@ class LwipPrototype(
                 wake()
             }
         }
+    }
+
+    private fun closePort() {
+        port.close()
+        synchronized(signal) { portClosed = true }
     }
 
     override fun close() {
@@ -289,6 +301,50 @@ class LwipPrototype(
         }
     }
 
+    /** A terminated worker alone does not prove that closing its resource succeeded. */
+    internal fun awaitReleased(timeoutMillis: Long): Boolean =
+        awaitStopped(timeoutMillis) && synchronized(signal) { portClosed && !coreCloseFailed }
+
+    internal fun releaseFailed(): Boolean =
+        synchronized(signal) { state == State.STOPPED && (!portClosed || coreCloseFailed) }
+
+    /** Waits for the core to consume pending closes and for local TX to become quiet. */
+    fun awaitOutputDrained(timeoutMillis: Long, quietMillis: Long = 50): Boolean {
+        require(timeoutMillis >= 0 && quietMillis >= 0)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        var idleSince = 0L
+        synchronized(signal) {
+            val request = ++txDrainRequested
+            val missed = txNotReady + txFailed
+            wake()
+            while (true) {
+                if (stopping || missed != txNotReady + txFailed) return false
+                val now = System.nanoTime()
+                if (txDrainReady >= request && tx.isEmpty() && !txInFlight) {
+                    if (idleSince == 0L) idleSince = now
+                    val quietRemaining = TimeUnit.MILLISECONDS.toNanos(quietMillis) - (now - idleSince)
+                    if (quietRemaining <= 0) return true
+                    if (now >= deadline) return false
+                    try {
+                        TimeUnit.NANOSECONDS.timedWait(signal, minOf(quietRemaining, deadline - now))
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                } else {
+                    idleSince = 0L
+                    if (now >= deadline) return false
+                    try {
+                        TimeUnit.NANOSECONDS.timedWait(signal, deadline - now)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                }
+            }
+        }
+    }
+
     private fun workers(): List<Thread> = synchronized(signal) {
         listOfNotNull(coreThread, readThread, writeThread, closeThread)
     }
@@ -336,14 +392,19 @@ class LwipPrototype(
                 if (stopping) break
                 core.poll()
                 if (madeProgress) commands.progress()
+                val drainRequest = synchronized(signal) { txDrainRequested }
                 val commandBatch = commands.runBatch(core)
                 if (commandBatch.completed) commands.progress()
                 val moreCommands = commands.hasReady()
                 if (stopping) break
                 var drained = 0
+                var coreOutputEmpty = false
                 while (drained < BATCH_FRAMES && !stopping && canQueueTx()) {
                     val frame = core.takeOutput()
-                    if (frame == null) break
+                    if (frame == null) {
+                        coreOutputEmpty = true
+                        break
+                    }
                     check(frame.size in MIN_FRAME_BYTES..MAX_FRAME_BYTES) { "invalid core output length" }
                     synchronized(signal) {
                         if (!stopping) {
@@ -354,6 +415,12 @@ class LwipPrototype(
                         }
                     }
                     drained++
+                }
+                if (coreOutputEmpty && drainRequest > txDrainReady && commands.snapshot().closingResources == 0) {
+                    synchronized(signal) {
+                        txDrainReady = drainRequest
+                        signal.notifyAll()
+                    }
                 }
                 // A queued startup probe is not a delivered DAD probe. Keep it tentative while
                 // the writer is still waiting for its first result, even if USB stalls.
@@ -374,6 +441,7 @@ class LwipPrototype(
             stop(if (error is BackendFailure) error else BackendFailure(BackendFailure.Kind.INTERNAL, error))
         } finally {
             try { core?.close() } catch (error: Throwable) {
+                synchronized(signal) { coreCloseFailed = true }
                 stop(BackendFailure(BackendFailure.Kind.INTERNAL, error))
             }
             try { directBuffers.close() } catch (error: Throwable) {
@@ -423,15 +491,23 @@ class LwipPrototype(
             while (!stopping) {
                 val frame = synchronized(signal) {
                     while (!stopping && tx.isEmpty()) signal.wait()
-                    if (stopping) null else tx.removeFirst().also { txBytes -= it.size; wake() }
+                    if (stopping) null else tx.removeFirst().also { txBytes -= it.size; txInFlight = true; wake() }
                 } ?: break
-                val result = port.send(frame, IO_TIMEOUT_MILLIS)
+                val result = try {
+                    port.send(frame, IO_TIMEOUT_MILLIS)
+                } catch (error: Throwable) {
+                    NcmSendResult.Failed(IphoneUsbException.DeviceUnavailable("lwIP NCM write failed", error))
+                }
                 var sendFailure: BackendFailure? = null
                 synchronized(signal) {
+                    txInFlight = false
                     if (!stopping) when (result) {
                         NcmSendResult.Sent -> { txSent++; usbReady = true; state = State.LINK_ACTIVE }
                         NcmSendResult.NotReady -> { txNotReady++; usbReady = false; linkMustPause = true; state = State.LISTENING }
-                        is NcmSendResult.Failed -> { sendFailure = BackendFailure(BackendFailure.Kind.USB_IO, result.cause) }
+                        is NcmSendResult.Failed -> {
+                            txFailed++
+                            sendFailure = BackendFailure(BackendFailure.Kind.USB_IO, result.cause)
+                        }
                     }
                     readinessRevision++
                     wake()

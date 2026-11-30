@@ -25,6 +25,7 @@ class CarPlayVpnService : VpnService() {
     /** Identity of one controller, distinct from its UI lifetime or a reused connection label. */
     class Owner {
         private val cancelled = AtomicBoolean(false)
+        @Volatile internal var bridge: Ipv6NcmBridge? = null
         internal fun cancel() { cancelled.set(true) }
         internal fun isCancelled(): Boolean = cancelled.get()
     }
@@ -112,6 +113,7 @@ class CarPlayVpnService : VpnService() {
             }
             // Publish ownership before starting threads so start failure is cleaned up too.
             bridge = ipv6Bridge
+            owner.bridge = ipv6Bridge
             ipv6Bridge.start()
             sessionHost = host
             hostLease = host.attach(scopedToTunnel(address, listener), config, identity, pairings,
@@ -158,14 +160,19 @@ class CarPlayVpnService : VpnService() {
         attachmentOwner = null
         val oldHost = sessionHost
         val oldLease = hostLease
+        val oldBridge = bridge
+        val drainSample = if (oldLease != null) oldBridge?.beginOutboundDrain() else null
         sessionHost = null
         hostLease = null
         if (oldLease != null) runCatching { oldHost?.detach(oldLease) }
             .onFailure { Log.w(TAG, "AirPlay attachment close failed", it) }
-        val oldBridge = bridge
         bridge = null
         val oldTun = tun
         tun = null
+        if (oldBridge != null && drainSample != null) {
+            val drained = oldBridge.awaitOutboundDrain(drainSample)
+            Log.i(TAG, "VPN/NCM graceful TCP output drain completed=$drained")
+        }
         try { oldBridge?.close() } finally { oldTun?.close() }
     }
 

@@ -125,7 +125,9 @@ class AirPlaySessionHost(
                 val acceptedAtNanos = System.nanoTime()
                 var transferred = false
                 try {
-                    socket.configure(TcpOptions(resetOnClose = true))
+                    // A normal wired disconnect sends FIN and retains the TCP state until it can
+                    // leave through NCM. Internal/wireless replacement still uses the reset path.
+                    socket.configure(TcpOptions(resetOnClose = current.listenerIdentity != null))
                     val session = synchronized(this) {
                         if (attachment !== current || servers.none { it === server }) return
                         val internalPeer = isInternalAirPlayPeer(InetAddress.getByAddress(socket.remoteEndpoint.address), InetAddress.getByAddress(socket.localEndpoint.address))
