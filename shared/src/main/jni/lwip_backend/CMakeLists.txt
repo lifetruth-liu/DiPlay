@@ -45,6 +45,8 @@ add_test(NAME ipv6_unjoined_multicast_flood COMMAND frame_tests ipv6_unjoined_mu
 set_tests_properties(ipv6_unjoined_multicast_flood PROPERTIES TIMEOUT 30)
 add_test(NAME lifecycle_soak COMMAND frame_tests lifecycle_soak)
 set_tests_properties(lifecycle_soak PROPERTIES TIMEOUT 300)
+add_test(NAME tcp_syn_during_dad COMMAND frame_tests tcp_syn_during_dad)
+set_tests_properties(tcp_syn_during_dad PROPERTIES TIMEOUT 15)
 add_executable(endpoint_registry_tests tests/endpoint_registry_tests.c)
 target_include_directories(endpoint_registry_tests PRIVATE src)
 target_link_libraries(endpoint_registry_tests PRIVATE diplay_core)

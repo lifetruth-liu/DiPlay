@@ -3,6 +3,9 @@
 #include "diplay_lwip.h"
 #include "lwip/netif.h"
 #include "endpoint_registry.h"
+/* Ethernet + IPv6 + the largest TCP header, with no SYN payload. */
+#define DP_DAD_SYN_BYTES (14 + 40 + 60)
+#define DP_DAD_SYN_SLOTS 4
 struct dp_core {
     dp_endpoint_registry endpoints;
     uint32_t endpoint_allocated, endpoint_peak;
@@ -15,6 +18,11 @@ struct dp_core {
     uint64_t initial_clock, last_clock;
     uint32_t origin, now;
     int entered, link_ready, pending_link_down, address_validated;
+    uint8_t early_syn_count;
+    struct {
+        uint8_t length;
+        uint8_t bytes[DP_DAD_SYN_BYTES];
+    } early_syns[DP_DAD_SYN_SLOTS];
     dp_result failure;
     dp_stats stats;
 };

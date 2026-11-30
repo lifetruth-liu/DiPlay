@@ -78,6 +78,8 @@ dp_result dp_leave(dp_core *core) {
         core->failure = DP_RESOURCE_LIMIT;
     if (netif_ip6_addr_state(&core->netif, 0) == IP6_ADDR_DUPLICATED)
         core->failure = DP_ADDRESS_CONFLICT;
+    if (core->pending_link_down || core->failure != DP_OK)
+        core->early_syn_count = 0;
     if (core->pending_link_down) {
         core->pending_link_down = 0;
         netif_set_link_down(&core->netif);
@@ -197,6 +199,52 @@ dp_result dp_core_set_link_ready(dp_core *core, int ready) {
         core->pending_link_down = 1;
     return dp_leave(core);
 }
+static dp_result deliver_ipv6(dp_core *core, const uint8_t *frame, size_t length) {
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)length, PBUF_POOL);
+    if (!p) {
+        core->stats.rx_rejected++;
+        return DP_RESOURCE_LIMIT;
+    }
+    if (pbuf_take(p, frame, (u16_t)length) != ERR_OK) {
+        pbuf_free(p);
+        return DP_INTERNAL;
+    }
+    core->stats.rx_frames++;
+    err_t error = core->netif.input(p, &core->netif);
+    if (error != ERR_OK)
+        pbuf_free(p);
+    return error == ERR_OK ? DP_OK : DP_INTERNAL;
+}
+
+/* iPhone can send SYN before DAD finishes. Keep a few local, payload-free SYNs so
+ * the normal IPv6/TCP input path can validate them once the address is preferred. */
+static int defer_during_dad(dp_core *core, const uint8_t *frame, size_t length) {
+    const size_t tcp = 14 + 40;
+    if (!core->link_ready || !core->tcp_listener_count ||
+        !ip6_addr_istentative(netif_ip6_addr_state(&core->netif, 0)) ||
+        length < tcp + 20 || length > DP_DAD_SYN_BYTES ||
+        (frame[14] >> 4) != 6 || frame[20] != IP_PROTO_TCP ||
+        memcmp(frame, core->config.mac, 6) || memcmp(frame + 38, core->config.ipv6, 16) ||
+        (frame[tcp + 13] & 0x3f) != 0x02)
+        return 0;
+    size_t payload = ((size_t)frame[18] << 8) | frame[19];
+    if (payload != (size_t)(frame[tcp + 12] >> 4) * 4 || tcp + payload != length)
+        return 0;
+
+    for (unsigned i = 0; i < core->early_syn_count; ++i) {
+        const uint8_t *saved = core->early_syns[i].bytes;
+        /* Destination IP is fixed. Match source IP, both ports and initial sequence. */
+        if (!memcmp(frame + 22, saved + 22, 16) && !memcmp(frame + tcp, saved + tcp, 8))
+            return 1;
+    }
+    if (core->early_syn_count < DP_DAD_SYN_SLOTS) {
+        unsigned i = core->early_syn_count++;
+        core->early_syns[i].length = (uint8_t)length;
+        memcpy(core->early_syns[i].bytes, frame, length);
+    }
+    return 1;
+}
+
 dp_result dp_core_input(dp_core *core, const uint8_t *frame, size_t length) {
     if (!frame || length < 14 || length > 1514)
         return DP_INVALID_ARGUMENT;
@@ -212,29 +260,23 @@ dp_result dp_core_input(dp_core *core, const uint8_t *frame, size_t length) {
         core->entered = 0;
         return DP_UNSUPPORTED;
     }
-    struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)length, PBUF_POOL);
-    if (!p) {
-        core->stats.rx_rejected++;
-        core->entered = 0;
-        return DP_RESOURCE_LIMIT;
-    }
-    if (pbuf_take(p, frame, (u16_t)length) != ERR_OK) {
-        pbuf_free(p);
-        core->entered = 0;
-        return DP_INTERNAL;
-    }
-    core->stats.rx_frames++;
-    err_t error = core->netif.input(p, &core->netif);
-    if (error != ERR_OK)
-        pbuf_free(p);
+    dp_result delivered = defer_during_dad(core, frame, length) ? DP_OK : deliver_ipv6(core, frame, length);
     status = dp_leave(core);
-    return status != DP_OK ? status : (error == ERR_OK ? DP_OK : DP_INTERNAL);
+    return status != DP_OK ? status : delivered;
 }
 dp_result dp_core_poll(dp_core *core) {
     dp_result status = dp_enter(core, 0);
     if (status != DP_OK)
         return status;
     sys_check_timeouts();
+    if (core->early_syn_count && core->failure == DP_OK && core->link_ready &&
+        ip6_addr_isvalid(netif_ip6_addr_state(&core->netif, 0))) {
+        unsigned count = core->early_syn_count;
+        core->early_syn_count = 0;
+        for (unsigned i = 0; i < count && core->link_ready; ++i)
+            if (deliver_ipv6(core, core->early_syns[i].bytes, core->early_syns[i].length) == DP_INTERNAL)
+                core->failure = DP_INTERNAL;
+    }
     return dp_leave(core);
 }
 dp_result dp_core_next_timeout(dp_core *core, uint32_t *millis) {

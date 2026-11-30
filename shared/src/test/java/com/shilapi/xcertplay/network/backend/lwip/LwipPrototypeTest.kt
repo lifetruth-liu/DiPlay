@@ -273,6 +273,21 @@ class LwipPrototypeTest {
         assertNull(prototype.snapshot().failure)
     }
 
+    @Test fun aCompletedFirstProbeDoesNotResetDuplicateAddressDetection() {
+        val core = Core(listOf(frame(1)))
+        val port = Port().apply {
+            // Let the owner finish queuing the probe before the USB writer reports success.
+            onSend = { core.timeoutEntered.await(25, TimeUnit.MILLISECONDS) }
+        }
+        val prototype = LwipPrototype(port) { core.also { it.owner = Thread.currentThread() } }
+        try {
+            prototype.start()
+            await { prototype.snapshot().txSent == 1L }
+            assertTrue(core.timeoutEntered.await(2, TimeUnit.SECONDS))
+            assertFalse(core.linkStates.contains(false))
+        } finally { prototype.close() }
+    }
+
     @Test fun notReadyIsCountedAndDoesNotImplicitlyRetryTheSameFrame() {
         val port = Port().apply { results.put(NcmSendResult.NotReady) }
         val core = Core(listOf(frame(3)))
@@ -527,6 +542,7 @@ class LwipPrototypeTest {
         var closeGate: CountDownLatch? = null
         @Volatile var closeFailure: Throwable? = null
         var onClose: (() -> Unit)? = null
+        var onSend: (() -> Unit)? = null
         @Volatile var reader: Thread? = null
         @Volatile var sender: Thread? = null
         override fun recv(timeoutMillis: Long): ByteArray? {
@@ -535,6 +551,7 @@ class LwipPrototypeTest {
         }
         override fun send(frame: ByteArray, timeoutMillis: Int): NcmSendResult {
             sender = Thread.currentThread(); sending.countDown(); sendGate?.await()
+            onSend?.invoke()
             sent.add(frame); sends.incrementAndGet()
             return results.poll() ?: NcmSendResult.Sent
         }

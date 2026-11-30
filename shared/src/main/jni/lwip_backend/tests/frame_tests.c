@@ -597,6 +597,63 @@ static void send_tcp(struct fixture *f, uint8_t flags, uint32_t sequence, uint32
                      const char *data) {
     send_tcp_bytes(f, flags, sequence, ack, data, strlen(data));
 }
+static void advertise_neighbor(struct fixture *f, const uint8_t address[16], const uint8_t mac[6]) {
+    uint8_t frame[86] = {0};
+    memcpy(frame, local_mac, 6);
+    memcpy(frame + 6, mac, 6);
+    w16(frame + 12, 0x86dd);
+    uint8_t *p = ipv6(frame, local_ip, 58, 32);
+    memcpy(frame + 22, address, 16);
+    p[0] = 136;
+    p[4] = 0x60; /* Solicited and Override. */
+    memcpy(p + 8, address, 16);
+    p[24] = 2;
+    p[25] = 1;
+    memcpy(p + 26, mac, 6);
+    w16(p + 2, checksum(frame + 14, p, 32, 58));
+    CHECK(dp_core_input(f->core, frame, sizeof(frame)) == DP_OK);
+}
+static void test_tcp_syn_during_dad(void) {
+    struct fixture f;
+    uint64_t listener;
+    uint16_t port;
+    open_core(&f, 1);
+    CHECK(dp_tcp_listen(f.core, 7000, 1, &listener, &port) == DP_OK);
+    send_tcp(&f, 0xc2, 1000, 0, "");
+    send_tcp(&f, 0x02, 1000, 0, ""); /* Same SYN without ECN. */
+    advance(&f, 1000);
+    CHECK(address_state(&f) == DP_ADDRESS_TENTATIVE);
+    CHECK(find(&f, 6, -1, 0) == NULL);
+    advance(&f, 1000);
+    CHECK(address_state(&f) == DP_ADDRESS_PREFERRED);
+    advertise_neighbor(&f, peer_ip, peer_mac);
+    struct frame *reply = find(&f, 6, -1, 0);
+    CHECK(reply && (reply->bytes[67] & 0x3f) == 0x12 && u32(reply->bytes + 62) == 1001);
+    size_t tcp_frames = 0;
+    for (size_t i = 0; i < f.count; ++i)
+        if (f.frames[i].bytes[20] == 6) ++tcp_frames;
+    CHECK(tcp_frames == 1);
+    close_core(&f);
+
+    open_core(&f, 1);
+    CHECK(dp_tcp_listen(f.core, 7000, 1, &listener, &port) == DP_OK);
+    send_tcp(&f, 0x02, 1000, 0, "");
+    advance(&f, 1000);
+    neighbor(&f, 1);
+    CHECK(address_state(&f) == DP_ADDRESS_DUPLICATE);
+    CHECK(find(&f, 6, -1, 0) == NULL);
+    close_core(&f);
+
+    open_core(&f, 1);
+    CHECK(dp_tcp_listen(f.core, 7000, 1, &listener, &port) == DP_OK);
+    send_tcp(&f, 0x02, 1000, 0, "");
+    CHECK(dp_core_set_link_ready(f.core, 0) == DP_OK);
+    CHECK(dp_core_set_link_ready(f.core, 1) == DP_OK);
+    advance(&f, 3000);
+    advertise_neighbor(&f, peer_ip, peer_mac);
+    CHECK(find(&f, 6, -1, 0) == NULL);
+    close_core(&f);
+}
 static void collect_echo(struct fixture *f, uint32_t server, const uint8_t *expected, uint8_t *seen,
                          size_t total) {
     for (size_t i = 0; i < f->count; i++) {
@@ -2785,22 +2842,6 @@ static void test_one_shot_timeout_allocation_failure(void) {
     close_core(&f);
     CHECK(lwip_stats.memp[MEMP_SYS_TIMEOUT]->used == pool_before);
 }
-static void advertise_neighbor(struct fixture *f, const uint8_t address[16], const uint8_t mac[6]) {
-    uint8_t frame[86] = {0};
-    memcpy(frame, local_mac, 6);
-    memcpy(frame + 6, mac, 6);
-    w16(frame + 12, 0x86dd);
-    uint8_t *p = ipv6(frame, local_ip, 58, 32);
-    memcpy(frame + 22, address, 16);
-    p[0] = 136;
-    p[4] = 0x60; /* Solicited and Override. */
-    memcpy(p + 8, address, 16);
-    p[24] = 2;
-    p[25] = 1;
-    memcpy(p + 26, mac, 6);
-    w16(p + 2, checksum(frame + 14, p, 32, 58));
-    CHECK(dp_core_input(f->core, frame, sizeof(frame)) == DP_OK);
-}
 static void test_nd6_queue_allocation_failure(void) {
     struct fixture f;
     ready_core(&f);
@@ -3590,6 +3631,8 @@ int main(int argc, char **argv) {
         test_ndp();
     else if (!strcmp(argv[1], "dad"))
         test_dad();
+    else if (!strcmp(argv[1], "tcp_syn_during_dad"))
+        test_tcp_syn_during_dad();
     else if (!strcmp(argv[1], "tcp"))
         test_tcp();
     else if (!strcmp(argv[1], "tcp_large_refused"))

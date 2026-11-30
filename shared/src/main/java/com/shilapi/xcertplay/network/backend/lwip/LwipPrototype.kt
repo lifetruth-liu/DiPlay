@@ -362,6 +362,7 @@ class LwipPrototype(
             synchronized(signal) { if (!stopping) state = State.LISTENING }
             prepared.countDown()
             var seenReadiness = 0L
+            var pausedForUnconfirmedWrite = false
             var retryAt = Long.MAX_VALUE
             var timerAt = System.nanoTime()
             while (!stopping) {
@@ -374,6 +375,7 @@ class LwipPrototype(
                 if (readiness.third) { core.setLinkReady(false); madeProgress = true }
                 if (readiness.first != seenReadiness) {
                     seenReadiness = readiness.first
+                    pausedForUnconfirmedWrite = false
                     core.setLinkReady(readiness.second)
                     retryAt = if (readiness.second) Long.MAX_VALUE else System.nanoTime() + RETRY_NANOS
                     madeProgress = true
@@ -422,9 +424,12 @@ class LwipPrototype(
                         signal.notifyAll()
                     }
                 }
-                // A queued startup probe is not a delivered DAD probe. Keep it tentative while
-                // the writer is still waiting for its first result, even if USB stalls.
-                if (drained > 0 && !synchronized(signal) { usbReady }) core.setLinkReady(false)
+                // Give the writer one transfer window to confirm the queued DAD probe before
+                // polling timers again. Only reset when the write is still unconfirmed or fails.
+                if (drained > 0 && !pausedForUnconfirmedWrite && startupWriteUnconfirmed(seenReadiness)) {
+                    core.setLinkReady(false)
+                    pausedForUnconfirmedWrite = true
+                }
                 val timeoutMillis = core.nextTimeoutMillis()
                 check(timeoutMillis in 0..MAX_TIMER_MILLIS) { "invalid core timer" }
                 timerAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
@@ -451,6 +456,16 @@ class LwipPrototype(
                 requestStop()
             }
         }
+    }
+
+    private fun startupWriteUnconfirmed(seenReadiness: Long): Boolean = synchronized(signal) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(IO_TIMEOUT_MILLIS.toLong())
+        while (!stopping && !usbReady && readinessRevision == seenReadiness) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return@synchronized true
+            TimeUnit.NANOSECONDS.timedWait(signal, remaining)
+        }
+        false
     }
 
     private fun closePortAfterCoreIfNeeded() {
