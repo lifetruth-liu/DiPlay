@@ -10,6 +10,22 @@ import org.junit.Test
 
 class AirPlayInfoPlistTest {
     @Test
+    fun initialResourcesFollowAudioOutputMode() {
+        fun resourceIds(disableAudioOutput: Boolean): List<Any?> {
+            val config = AirPlayConfig(
+                deviceName = "test", deviceId = "02:00:00:00:00:02", btMac = "02:00:00:00:00:02",
+                sourceVersion = "366.0", main = AirPlayDisplayConfig(widthPixels = 1280, heightPixels = 720),
+                disableAudioOutput = disableAudioOutput,
+            )
+            val modes = AirPlayInfoPlist.build(config)["modes"] as Map<*, *>
+            return (modes["resources"] as List<*>).map { (it as Map<*, *>)["resourceID"] }
+        }
+
+        assertEquals(listOf(1, 2), resourceIds(disableAudioOutput = false))
+        assertEquals(listOf(1), resourceIds(disableAudioOutput = true))
+    }
+
+    @Test
     fun bothDisplaysDeclareAutomaticAppearanceAtConnection() {
         val config = AirPlayConfig(
             deviceName = "test", deviceId = "02:00:00:00:00:02", btMac = "02:00:00:00:00:02",
