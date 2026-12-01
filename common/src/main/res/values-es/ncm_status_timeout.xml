@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">Espera de estado NCM</string>
-    <string name="settings_ncm_status_read_timeout_description">Ajusta cuánto espera CarPlay por cable una notificación de estado NCM. Se aplica en la próxima conexión por cable.</string>
+    <string name="settings_ncm_status_read_timeout_description">Ajusta la espera de cada notificación de estado NCM mientras se establece la conexión de CarPlay por cable. Una vez conectado, usa 20 ms. Los cambios se aplican en la próxima conexión por cable.</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d ms</string>
 </resources>

@@ -45,34 +45,97 @@ private class AndroidNcmIo(
     // Bulk IN uses one persistent async request: bulkTransfer() pins its byte[] in a JNI critical
     // section for the whole wait, which blocks ART's GC thread flip and, with it, every other USB
     // transfer (seen as ~0.8 s stalls of video and audio). A timed-out request stays queued, so no
-    // data is lost between calls. This is the only requestWait() user on this connection.
+    // data is lost between calls. Status IN shares this connection's single completion worker.
     private val directReadBuffer = ByteBuffer.allocateDirect(32 * 1024)
     private var readRequest: UsbRequest? = null
     private var readQueued = false
     private val readQueuePolicy = UsbReadQueuePolicy.forCurrentPlatform()
-    private val readRequests = UsbRequestQueue(connection, "ncm-read-reaper")
+    private val readRequests = UsbRequestQueue(connection, "ncm-read-reaper", multipleEndpoints = statusEndpoint != null)
+    private var statusRequest: UsbRequest? = null
+    private val directStatusBuffer = statusPacketSize?.let { ByteBuffer.allocateDirect(it.coerceAtLeast(64)) }
+    private var statusQueued = false
+    private var synchronousStatus = false
 
     override fun write(block: ByteArray, timeoutMillis: Int): Int =
         connection.bulkTransfer(outEndpoint, block, block.size, timeoutMillis)
 
-    override fun readStatus(buffer: ByteArray, timeoutMillis: Int): Int =
-        statusEndpoint?.let { connection.bulkTransfer(it, buffer, buffer.size, timeoutMillis) } ?: 0
+    override fun readStatus(buffer: ByteArray, timeoutMillis: Int): Int {
+        val endpoint = statusEndpoint ?: return 0
+        val directBuffer = checkNotNull(directStatusBuffer)
+        var diagnostic: String? = null
+        val request = synchronized(stateLock) {
+            checkOpenLocked()
+            if (synchronousStatus) null else {
+                var current = statusRequest
+                val firstRead = current == null
+                if (current == null) {
+                    current = openStatusRequest(endpoint)
+                    statusRequest = current
+                }
+                if (current != null && !statusQueued) {
+                    directBuffer.clear()
+                    statusQueued = readRequests.queue(current, directBuffer)
+                }
+                if (current == null || !statusQueued) {
+                    current?.close()
+                    statusRequest = null
+                    synchronousStatus = true
+                    diagnostic = "NCM status transport=sync reason=" +
+                        if (current == null) "initialize_failed" else "queue_rejected"
+                    null
+                } else {
+                    if (firstRead) diagnostic = "NCM status transport=async"
+                    current
+                }
+            }
+        }
+        diagnostic?.let { message -> runCatching { onDiagnostic(message) } }
+        if (request == null) return connection.bulkTransfer(endpoint, buffer, buffer.size, timeoutMillis)
+
+        // A timeout leaves the interrupt request pending. Reuse it on the next poll and
+        // consume the completion there if the notification arrives in the meantime.
+        val completed = try {
+            readRequests.await(timeoutMillis.toLong(), request)
+        } catch (_: TimeoutException) {
+            return 0
+        }
+        if (completed !== request) throw failSession("Android returned no NCM status request")
+        return synchronized(stateLock) {
+            checkOpenLocked()
+            statusQueued = false
+            val count = directBuffer.position()
+            directBuffer.flip()
+            directBuffer.get(buffer, 0, count)
+            count
+        }
+    }
+
+    private fun openStatusRequest(endpoint: UsbEndpoint): UsbRequest? {
+        val request = UsbRequest()
+        if (runCatching { request.initialize(connection, endpoint) }.getOrDefault(false)) return request
+        runCatching { request.close() }
+        return null
+    }
 
     override fun stopReads() {
-        val request = synchronized(stateLock) {
+        val requests = synchronized(stateLock) {
             if (closed) return
             closed = true
-            readRequest
+            listOfNotNull(readRequest, statusRequest)
         }
-        runCatching { request?.cancel() }
+        readRequests.close()
+        requests.forEach { runCatching { it.cancel() } }
     }
 
     override fun close() {
         stopReads()
+        val drained = readRequests.awaitStopped(250)
         claimedInterfaces.asReversed().forEach { runCatching { connection.releaseInterface(it) } }
-        readRequests.close()
         connection.close()
-        runCatching { readRequest?.close() }
+        if (drained || readRequests.awaitStopped(250)) {
+            runCatching { readRequest?.close() }
+            runCatching { statusRequest?.close() }
+        }
     }
 
     private fun checkOpenLocked() {
@@ -123,19 +186,22 @@ private class AndroidNcmIo(
         }
         try {
             val completed = try {
-                readRequests.await(timeoutMillis.coerceAtLeast(1))
+                readRequests.await(timeoutMillis.coerceAtLeast(1), request)
             } catch (_: TimeoutException) {
                 // Nothing arrived yet; the request stays queued for the next call. USBMUX owns
                 // authoritative detach/failure detection for the same phone.
                 return null
             } ?: throw failSession("Android returned no NCM read request")
             if (completed !== request) throw failSession("Android completed an unexpected NCM request")
-            readQueued = false
-            val transferred = directReadBuffer.position()
-            if (transferred <= 0) return null
-            directReadBuffer.flip()
-            directReadBuffer.get(buffer, 0, transferred)
-            return transferred
+            return synchronized(stateLock) {
+                checkOpenLocked()
+                readQueued = false
+                val transferred = directReadBuffer.position()
+                if (transferred <= 0) return@synchronized null
+                directReadBuffer.flip()
+                directReadBuffer.get(buffer, 0, transferred)
+                transferred
+            }
         } catch (error: IphoneUsbException) {
             throw error
         } catch (error: RuntimeException) {

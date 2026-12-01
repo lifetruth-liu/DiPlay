@@ -69,6 +69,7 @@ class NcmUsbBridge internal constructor(
     private val readBuffer = ByteArray(READ_CHUNK_BYTES)
     private val traffic = NcmTrafficCounter()
     private val transferDiagnostics = NcmTransferDiagnostics()
+    @Volatile private var sessionActive = false
     private val statusRunning = AtomicBoolean(io.statusPacketSize != null)
     private val statusThread = io.statusPacketSize?.let { packetSize ->
         Thread({ drainStatus(packetSize) }, "ncm-status-in").apply {
@@ -270,11 +271,21 @@ class NcmUsbBridge internal constructor(
         emitDiagnostic("NCM transfer close completedTransfersOnly=true ${transferDiagnostics.summary()} ${traffic.summary(null)}")
     }
 
+    internal fun markSessionActive() {
+        sessionActive = true
+    }
+
     private fun drainStatus(packetSize: Int) {
         val buffer = ByteArray(packetSize.coerceAtLeast(64))
+        var lastTimeout: Int? = null
         while (statusRunning.get()) {
+            val timeout = if (sessionActive) NcmStatusReadTimeout.ACTIVE_MILLIS else io.statusReadTimeoutMillis
+            if (timeout != lastTimeout) {
+                lastTimeout = timeout
+                emitDiagnostic("NCM status poll timeoutMs=$timeout")
+            }
             val transferred = try {
-                io.readStatus(buffer, io.statusReadTimeoutMillis)
+                io.readStatus(buffer, timeout)
             } catch (_: Exception) {
                 return
             }

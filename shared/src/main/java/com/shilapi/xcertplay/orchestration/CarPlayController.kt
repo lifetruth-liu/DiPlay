@@ -2206,7 +2206,7 @@ class CarPlayController(
     }
 
     /** TCP callbacks belong to the attachment that installed them, even during re-enumeration. */
-    private fun wiredSessionListener(): AirPlaySessionListener {
+    private fun wiredSessionListener(ncm: NcmUsbBridge): AirPlaySessionListener {
         val attempt = wiredAttempt
         return object : AirPlaySessionListener by sessionListener {
             override fun onTcpAccepted(event: AirPlayTcpAccepted) {
@@ -2224,7 +2224,10 @@ class CarPlayController(
             }
 
             override fun onSessionActive(session: AirPlaySession) {
-                if (attempt != null && isWiredCurrent(attempt)) sessionListener.onSessionActive(session)
+                if (attempt != null && !session.isClosed && isWiredCurrent(attempt)) {
+                    ncm.markSessionActive()
+                    sessionListener.onSessionActive(session)
+                }
             }
 
             override fun onSessionEnded(session: AirPlaySession) {
@@ -3570,7 +3573,7 @@ class CarPlayController(
                 identity = identity,
                 pairings = pairings,
                 mfi = mfiSession?.client,
-                listener = wiredSessionListener(),
+                listener = wiredSessionListener(ncm),
                 media = media,
             )
         } catch (error: Throwable) {
@@ -3648,7 +3651,7 @@ class CarPlayController(
                 identity = identity,
                 pairings = pairings,
                 mfi = mfiSession?.client,
-                listener = wiredSessionListener(),
+                listener = wiredSessionListener(ncm),
                 media = media,
             )) {
                 CarPlaySessionService.AttachResult.Started -> {

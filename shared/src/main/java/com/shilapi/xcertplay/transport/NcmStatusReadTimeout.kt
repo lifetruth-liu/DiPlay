@@ -5,6 +5,7 @@ object NcmStatusReadTimeout {
     const val MAX_MILLIS = 500
     const val STEP_MILLIS = 25
     const val DEFAULT_MILLIS = 150
+    internal const val ACTIVE_MILLIS = 20
 
     fun isValid(millis: Int): Boolean =
         millis in MIN_MILLIS..MAX_MILLIS && (millis - MIN_MILLIS) % STEP_MILLIS == 0

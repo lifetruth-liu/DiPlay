@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">NCM 状态读取超时</string>
-    <string name="settings_ncm_status_read_timeout_description">调整有线 CarPlay 单次等待 NCM 状态通知的时间。更改在下次有线连接时生效。</string>
+    <string name="settings_ncm_status_read_timeout_description">设置有线 CarPlay 建连期间单次等待 NCM 状态通知的时间。连上后自动使用 20 毫秒。更改在下次有线连接时生效。</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d 毫秒</string>
 </resources>

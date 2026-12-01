@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">Тайм-аут чтения статуса NCM</string>
-    <string name="settings_ncm_status_read_timeout_description">Задаёт время ожидания одного уведомления о статусе NCM в проводном CarPlay. Вступает в силу при следующем проводном подключении.</string>
+    <string name="settings_ncm_status_read_timeout_description">Задаёт время ожидания каждого уведомления о состоянии NCM при установлении проводного подключения CarPlay. После подключения используется 20 мс. Изменения применяются при следующем проводном подключении.</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d мс</string>
 </resources>

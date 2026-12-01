@@ -1,5 +1,6 @@
 package com.shilapi.xcertplay.transport
 
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
@@ -8,6 +9,7 @@ import android.os.Build
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeoutException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -214,6 +216,8 @@ object UsbQueueReplay {
     val outcomes = ArrayDeque<Boolean>()
     val sizes = mutableListOf<Int>()
     val buffers = mutableListOf<ByteBuffer>()
+    var rejectStatusInitialization = false
+    val statusBulkReads = LinkedBlockingQueue<Int>()
     var request: UsbRequest? = null
     var buffer: ByteBuffer? = null
     var queueException: RuntimeException? = null
@@ -230,6 +234,7 @@ object UsbQueueReplay {
     var emptyCompletion = false
     var cancels = 0
     fun reset() {
+        rejectStatusInitialization = false; statusBulkReads.clear()
         outcomes.clear(); sizes.clear(); buffers.clear(); request = null; buffer = null
         queueException = null; timeout = false; onQueue = null
         transfer = null; transferOffset = 0; completedBytes.clear(); untimedWaits = 0
@@ -240,7 +245,8 @@ object UsbQueueReplay {
 @Implements(UsbRequest::class)
 class CompatibilityUsbRequestShadow {
     @RealObject lateinit var request: UsbRequest
-    @Implementation fun initialize(connection: UsbDeviceConnection, endpoint: UsbEndpoint) = true
+    @Implementation fun initialize(connection: UsbDeviceConnection, endpoint: UsbEndpoint) =
+        endpoint.type != UsbConstants.USB_ENDPOINT_XFER_INT || !UsbQueueReplay.rejectStatusInitialization
     @Implementation(minSdk = 26) fun queue(buffer: ByteBuffer): Boolean {
         UsbQueueReplay.sizes.add(buffer.remaining())
         UsbQueueReplay.buffers.add(buffer)
@@ -267,6 +273,12 @@ class CompatibilityUsbRequestShadow {
 
 @Implements(UsbDeviceConnection::class)
 class CompatibilityUsbConnectionShadow {
+    @Implementation fun bulkTransfer(endpoint: UsbEndpoint, buffer: ByteArray, length: Int, timeout: Int): Int {
+        check(endpoint.type == UsbConstants.USB_ENDPOINT_XFER_INT)
+        UsbQueueReplay.statusBulkReads.add(timeout)
+        return -1
+    }
+
     @Implementation(minSdk = 26) fun requestWait(timeoutMillis: Long): UsbRequest {
         if (UsbQueueReplay.timeout) throw TimeoutException()
         if (UsbQueueReplay.timeouts > 0) {
