@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">مهلة قراءة حالة NCM</string>
-    <string name="settings_ncm_status_read_timeout_description">يضبط مدة انتظار كل إشعار حالة NCM أثناء إعداد اتصال CarPlay السلكي. تصبح المهلة 20 مللي ثانية بعد الاتصال. يسري التغيير عند الاتصال السلكي التالي.</string>
+    <string name="settings_ncm_status_read_timeout_description">يسري عند الاتصال السلكي التالي. بعد الاتصال تُستخدم مهلة 20 مللي ثانية.</string>
+    <string name="settings_ncm_status_read_timeout_range">%1$d–%2$d مللي ثانية</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d مللي ثانية</string>
 </resources>

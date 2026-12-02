@@ -4,10 +4,14 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import com.shilapi.xcertplay.host.R
 import java.io.File
@@ -18,8 +22,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.util.ReflectionHelpers
 
 /** Compact and expanded previews of the wired backend setting at large text size. */
@@ -73,20 +79,57 @@ class WiredBackendSettingsScreenshotsTest {
                 }
                 assertTrue("NCM status timeout text clips at $name",
                     timeout.layout.height <= timeout.height - timeout.compoundPaddingTop - timeout.compoundPaddingBottom)
-                val bitmap = Bitmap.createBitmap(width, content.measuredHeight, Bitmap.Config.ARGB_8888)
-                try {
-                    content.draw(Canvas(bitmap))
-                    val folder = File("build/reports/lwip-settings-ui").apply { mkdirs() }
-                    FileOutputStream(File(folder, "$name.png")).use {
-                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                writeScreenshot(content, name)
+                if (name in setOf("compact-zh-hdpi", "full-en", "compact-ar-rtl")) {
+                    timeout.performClick()
+                    val dialog = ShadowAlertDialog.getLatestAlertDialog()
+                    try {
+                        shadowOf(Looper.getMainLooper()).idle()
+                        val decor = dialog.window!!.decorView
+                        val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+                        val heightSpec = View.MeasureSpec.makeMeasureSpec(
+                            (560 * activity.resources.displayMetrics.density).toInt(), View.MeasureSpec.AT_MOST)
+                        repeat(2) {
+                            decor.requestLayout()
+                            decor.measure(widthSpec, heightSpec)
+                            decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+                        }
+                        val input = descendants(decor).filterIsInstance<EditText>().single()
+                        val slider = descendants(decor).filterIsInstance<SeekBar>().single()
+                        assertTrue("NCM dialog exceeds available width at $name", decor.width <= width)
+                        assertTrue("Numeric input clips at $name",
+                            input.layout.height <= input.height - input.compoundPaddingTop - input.compoundPaddingBottom)
+                        assertTrue("NCM slider has no space at $name", slider.width > 0 && slider.height > 0)
+                        writeScreenshot(decor, "ncm-timeout-$name")
+                        for (id in listOf(android.R.id.button1, android.R.id.button2, android.R.id.button3)) {
+                            val button = decor.findViewById<View>(id)
+                            val bounds = Rect(0, 0, button.width, button.height)
+                            (decor as ViewGroup).offsetDescendantRectToMyCoords(button, bounds)
+                            assertTrue("NCM button $id at $name is outside the dialog: $bounds of ${decor.width}×${decor.height}",
+                                !bounds.isEmpty && Rect(0, 0, decor.width, decor.height).contains(bounds))
+                        }
+                    } finally {
+                        dialog.dismiss()
+                        shadowOf(Looper.getMainLooper()).idle()
                     }
-                } finally {
-                    bitmap.recycle()
                 }
             }
         } finally {
             activity.getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE).edit().clear().commit()
             activity.finish()
+        }
+    }
+
+    private fun writeScreenshot(view: View, name: String) {
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        try {
+            view.draw(Canvas(bitmap))
+            val folder = File("build/reports/lwip-settings-ui").apply { mkdirs() }
+            FileOutputStream(File(folder, "$name.png")).use {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 

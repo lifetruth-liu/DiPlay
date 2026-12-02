@@ -6529,8 +6529,13 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
 
     private fun ncmStatusReadTimeoutSetting(parent: LinearLayout) {
         val title = getString(R.string.settings_ncm_status_read_timeout)
+        val minimum = NcmStatusReadTimeout.MIN_MILLIS
+        val maximum = NcmStatusReadTimeout.MAX_MILLIS
+        val step = NcmStatusReadTimeout.STEP_MILLIS
         fun valueLabel(millis: Int) = getString(R.string.settings_ncm_status_read_timeout_value, millis)
         fun summary(millis: Int) = "$title · ${valueLabel(millis)}"
+        fun sliderProgress(millis: Int) = (millis - minimum + step / 2) / step
+
         val control = button(summary(AirPlayPersistence.loadNcmStatusReadTimeoutMillis(this)), false) {}.apply {
             minHeight = dp(SETTINGS_CHOICE_ROW_HEIGHT_DP)
             setPaddingRelative(paddingStart, dp(SETTINGS_NOTE_GAP_DP), paddingEnd, dp(SETTINGS_NOTE_GAP_DP))
@@ -6539,44 +6544,86 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             val current = AirPlayPersistence.loadNcmStatusReadTimeoutMillis(this)
             val fields = column().apply {
                 setPadding(dp(SETTINGS_CONTROL_INSET_DP), 0, dp(SETTINGS_CONTROL_INSET_DP), 0)
+                isFocusableInTouchMode = true
             }
-            val value = label(valueLabel(current), 18, TEXT)
-            fields.addView(value)
+            val input = EditText(appDialogContext()).apply {
+                id = View.generateViewId()
+                setSingleLine()
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                setSelectAllOnFocus(true)
+                setEms(4)
+                gravity = Gravity.CENTER
+                setText(current.toString())
+            }
+            val range = label(getString(R.string.settings_ncm_status_read_timeout_range, minimum, maximum), 14, MUTED)
+            range.labelFor = input.id
+            val valueRow = LinearLayout(appDialogContext()).apply {
+                layoutDirection = resources.configuration.layoutDirection
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(range, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(input, LinearLayout.LayoutParams(-2, -2))
+            }
+            fields.addView(valueRow, LinearLayout.LayoutParams(-1, -2))
+
             val slider = SeekBar(appDialogContext()).apply {
-                max = (NcmStatusReadTimeout.MAX_MILLIS - NcmStatusReadTimeout.MIN_MILLIS) / NcmStatusReadTimeout.STEP_MILLIS
-                progress = (current - NcmStatusReadTimeout.MIN_MILLIS) / NcmStatusReadTimeout.STEP_MILLIS
+                max = (maximum - minimum) / step
+                progress = sliderProgress(current)
                 keyProgressIncrement = 1
                 minimumHeight = dp(SETTINGS_SLIDER_MIN_HEIGHT_DP)
                 contentDescription = title
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) stateDescription = value.text
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    stateDescription = valueLabel(minimum + progress * step)
+                }
             }
-            fun selectedMillis() = NcmStatusReadTimeout.MIN_MILLIS + slider.progress * NcmStatusReadTimeout.STEP_MILLIS
+            var updatingSliderFromInput = false
             slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    value.text = valueLabel(selectedMillis())
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) seekBar.stateDescription = value.text
+                    val millis = minimum + progress * step
+                    if (!updatingSliderFromInput) input.setText(millis.toString())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) seekBar.stateDescription = valueLabel(millis)
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
                 override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
             })
+            input.doAfterTextChanged {
+                input.error = null
+                val millis = it?.toString()?.trim()?.toIntOrNull() ?: return@doAfterTextChanged
+                if (NcmStatusReadTimeout.isValid(millis)) {
+                    updatingSliderFromInput = true
+                    slider.progress = sliderProgress(millis)
+                    updatingSliderFromInput = false
+                }
+            }
             fields.addView(slider, LinearLayout.LayoutParams(-1, -2))
             fields.addView(label(getString(R.string.settings_ncm_status_read_timeout_description), 14, MUTED))
-            val dialog = appDialogBuilder().setTitle(title).setView(fields)
-                .setPositiveButton(R.string.save) { _, _ ->
-                    val millis = selectedMillis()
+            val scroll = ScrollView(appDialogContext()).apply { addView(fields) }
+            val dialog = appDialogBuilder().setTitle(title).setView(scroll)
+                .setPositiveButton(R.string.save, null)
+                .setNegativeButton(R.string.cancel, null)
+                .setNeutralButton(R.string.resolution_reset_defaults, null)
+                .create()
+            dialog.setOnShowListener {
+                fields.requestFocus()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val millis = input.text.toString().trim().toIntOrNull()
+                    if (millis == null || !NcmStatusReadTimeout.isValid(millis)) {
+                        input.error = getString(R.string.custom_number_error, minimum, maximum)
+                        input.requestFocus()
+                        return@setOnClickListener
+                    }
                     if (millis != current) {
                         AirPlayPersistence.saveNcmStatusReadTimeoutMillis(this, millis)
                         control.text = summary(millis)
                         if (CarPlayBackgroundSession.snapshot()?.controller?.usesWiredUsb() == true) markReconnectNeeded()
                     }
+                    dialog.dismiss()
                 }
-                .setNegativeButton(R.string.cancel, null)
-                .setNeutralButton(R.string.resolution_reset_defaults, null)
-                .show()
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                slider.progress = (NcmStatusReadTimeout.DEFAULT_MILLIS - NcmStatusReadTimeout.MIN_MILLIS) /
-                    NcmStatusReadTimeout.STEP_MILLIS
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    input.setText(NcmStatusReadTimeout.DEFAULT_MILLIS.toString())
+                }
             }
+            dialog.show()
         }
         parent.addView(control, LinearLayout.LayoutParams(-1, -2))
     }

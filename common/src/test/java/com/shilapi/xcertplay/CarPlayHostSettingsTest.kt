@@ -934,13 +934,13 @@ class CarPlayHostSettingsTest {
     }
 
     @Test fun ncmStatusTimeoutIsReadWhenCreatingEachRuntimeConfig() {
-        assertEquals(150, (invoke("createRuntimeConfig") as CarPlayRuntimeConfig).ncmStatusReadTimeoutMillis)
-        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(activity, 300)
+        assertEquals(50, (invoke("createRuntimeConfig") as CarPlayRuntimeConfig).ncmStatusReadTimeoutMillis)
+        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(activity, 151)
         val first = invoke("createRuntimeConfig") as CarPlayRuntimeConfig
-        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(activity, 50)
+        AirPlayPersistence.saveNcmStatusReadTimeoutMillis(activity, 20)
         val next = invoke("createRuntimeConfig") as CarPlayRuntimeConfig
-        assertEquals(300, first.ncmStatusReadTimeoutMillis)
-        assertEquals(50, next.ncmStatusReadTimeoutMillis)
+        assertEquals(151, first.ncmStatusReadTimeoutMillis)
+        assertEquals(20, next.ncmStatusReadTimeoutMillis)
     }
 
     @Test fun replacementAttemptRechecksTransientVpnUnavailability() {

@@ -36,9 +36,9 @@ class WiredBackendPreferencePersistenceTest {
         }
     }
 
-    @Test fun ncmStatusTimeoutDefaultsAndRoundTripsSliderValues() {
-        assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
-        for (millis in listOf(50, 150, 300, 500)) {
+    @Test fun ncmStatusTimeoutDefaultsAndRoundTripsSliderAndTypedValues() {
+        assertEquals(50, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+        for (millis in listOf(20, 50, 75, 150, 225, 299, 300)) {
             AirPlayPersistence.saveNcmStatusReadTimeoutMillis(context, millis)
             assertEquals(millis, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
         }
@@ -46,12 +46,12 @@ class WiredBackendPreferencePersistenceTest {
 
     @Test fun invalidNcmStatusTimeoutPreferencesFallBackToDefault() {
         val prefs = context.getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE)
-        for (millis in listOf(49, 151, 501)) {
+        for (millis in listOf(19, 301, 500)) {
             prefs.edit().putInt("ncm_status_read_timeout_ms", millis).commit()
-            assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+            assertEquals(50, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
         }
         prefs.edit().putString("ncm_status_read_timeout_ms", "300").commit()
-        assertEquals(150, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
+        assertEquals(50, AirPlayPersistence.loadNcmStatusReadTimeoutMillis(context))
     }
 
     @Test fun obsoleteValidationRecordsDoNotGateFallbackOrChangeSavedPreference() {

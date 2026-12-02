@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">Час очікування стану NCM</string>
-    <string name="settings_ncm_status_read_timeout_description">Задає час очікування кожного сповіщення про стан NCM під час встановлення дротового підключення CarPlay. Після підключення використовується 20 мс. Зміни застосовуються під час наступного дротового підключення.</string>
+    <string name="settings_ncm_status_read_timeout_description">Набуде чинності з наступного дротового підключення. Після підключення діє 20 мс.</string>
+    <string name="settings_ncm_status_read_timeout_range">%1$d–%2$d мс</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d мс</string>
 </resources>

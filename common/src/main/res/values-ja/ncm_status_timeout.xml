@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">NCM 状態読み取りタイムアウト</string>
-    <string name="settings_ncm_status_read_timeout_description">有線 CarPlay の接続中に NCM の状態通知を 1 回待つ時間を設定します。接続が確立すると 20 ミリ秒になります。変更は次回の有線接続から適用されます。</string>
+    <string name="settings_ncm_status_read_timeout_description">次回の有線接続から適用されます。接続後は 20 ミリ秒になります。</string>
+    <string name="settings_ncm_status_read_timeout_range">%1$d～%2$d ミリ秒</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d ms</string>
 </resources>

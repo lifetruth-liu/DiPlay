@@ -38,7 +38,7 @@ class AndroidNcmStatusReadTest {
             UsbDeviceConnection::class.java, ClassParameter.from(UsbDevice::class.java, null))
         NcmUsbBridge(connection, endpoint(0x06), endpoint(0x85),
             endpoint(0x87, UsbConstants.USB_ENDPOINT_XFER_INT), emptyList(), null, diagnostics::add).use { bridge ->
-            assertEquals(150, UsbQueueReplay.statusBulkReads.poll(2, TimeUnit.SECONDS))
+            assertEquals(50, UsbQueueReplay.statusBulkReads.poll(2, TimeUnit.SECONDS))
             bridge.markSessionActive()
             assertEquals(20, UsbQueueReplay.statusBulkReads.poll(2, TimeUnit.SECONDS))
             assertTrue(diagnostics.contains("NCM status transport=sync reason=$reason"))

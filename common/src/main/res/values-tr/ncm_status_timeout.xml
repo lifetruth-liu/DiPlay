@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">NCM durum okuma zaman aşımı</string>
-    <string name="settings_ncm_status_read_timeout_description">Kablolu CarPlay bağlantısı kurulurken her NCM durum bildiriminin ne kadar bekleneceğini ayarlar. Bağlantı kurulduktan sonra 20 ms kullanılır. Değişiklikler bir sonraki kablolu bağlantıda geçerli olur.</string>
+    <string name="settings_ncm_status_read_timeout_description">Sonraki kablolu bağlantıda geçerli olur. Bağlandıktan sonra 20 ms kullanılır.</string>
+    <string name="settings_ncm_status_read_timeout_range">%1$d–%2$d ms</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d ms</string>
 </resources>

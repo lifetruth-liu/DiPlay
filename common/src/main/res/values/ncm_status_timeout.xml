@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_ncm_status_read_timeout">NCM status read timeout</string>
-    <string name="settings_ncm_status_read_timeout_description">Sets how long wired CarPlay waits for each NCM status notification during connection setup. Once connected, it uses 20 ms. Changes take effect on the next wired connection.</string>
+    <string name="settings_ncm_status_read_timeout_description">Applies from the next wired connection. Uses 20 ms once connected.</string>
+    <string name="settings_ncm_status_read_timeout_range">%1$d–%2$d ms</string>
     <string name="settings_ncm_status_read_timeout_value">%1$d ms</string>
 </resources>
