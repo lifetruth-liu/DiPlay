@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">Автоопределение аудиопотока</string>
+    <string name="settings_audio_detect_instructions">Воспроизведите нужный звук на этом устройстве, остановите его и нажмите «Завершить определение».</string>
+    <string name="settings_audio_detect_finish">Завершить определение</string>
+    <string name="settings_audio_detect_result">Поток %1$d · Воспроизведение %2$s с · Громкость %3$s</string>
+    <string name="settings_audio_detect_no_match">Сведения о воспроизведении не поступили. Повторите попытку или прослушайте каналы вручную.</string>
+    <string name="settings_audio_detect_error">Не удалось прочитать сведения о воспроизведении.</string>
+    <string name="settings_audio_detect_unmapped">Android сообщил о воспроизведении, но подходящий аудиопоток не найден.</string>
+</resources>

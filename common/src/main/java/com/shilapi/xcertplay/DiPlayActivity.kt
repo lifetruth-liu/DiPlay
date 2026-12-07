@@ -3724,7 +3724,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         val channels = AirPlayPersistence.AUDIO_CHANNELS
         val labels = channels.map(Int::toString).toTypedArray()
         var selection = current.coerceIn(channels.first, channels.last)
-        appDialogBuilder().setTitle(title)
+        val builder = appDialogBuilder().setTitle(title)
             .setSingleChoiceItems(labels, selection) { _, which ->
                 selection = which
                 preview.play(which, navigation)
@@ -3734,6 +3734,59 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             }
             .setNegativeButton(getString(R.string.cancel), null)
             .setOnDismissListener { preview.close() }
+        if (Build.VERSION.SDK_INT >= 26) {
+            builder.setNeutralButton(R.string.settings_audio_detect, null)
+        }
+        val dialog = builder.show()
+        if (Build.VERSION.SDK_INT >= 26) {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                preview.stop()
+                detectAudioChannel(navigation) { stream ->
+                    selection = stream
+                    dialog.listView.setItemChecked(stream, true)
+                    dialog.listView.setSelection(stream)
+                    preview.play(stream, navigation)
+                }
+            }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(26)
+    private fun detectAudioChannel(navigation: Boolean, onSelected: (Int) -> Unit) {
+        val audio = getSystemService(android.media.AudioManager::class.java)
+        val detection = runCatching { AudioPlaybackDetection(audio, navigation) }.getOrNull()
+        if (detection == null) {
+            toast(getString(R.string.settings_audio_detect_error))
+            return
+        }
+        appDialogBuilder().setTitle(R.string.settings_audio_detect)
+            .setMessage(R.string.settings_audio_detect_instructions)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.settings_audio_detect_finish) { _, _ ->
+                val results = runCatching { detection.results() }.getOrNull()
+                if (results == null) {
+                    toast(getString(R.string.settings_audio_detect_error))
+                } else if (results.isEmpty()) {
+                    val reason = if (detection.sawPlayback) {
+                        R.string.settings_audio_detect_unmapped
+                    } else {
+                        R.string.settings_audio_detect_no_match
+                    }
+                    toast(getString(reason))
+                } else {
+                    val labels = results.map { result ->
+                        val seconds = java.text.NumberFormat.getNumberInstance().apply {
+                            maximumFractionDigits = 2
+                        }.format(result.millis / 1000.0)
+                        getString(R.string.settings_audio_detect_result, result.stream, seconds, result.volume?.toString() ?: "—")
+                    }.toTypedArray()
+                    appDialogBuilder().setTitle(R.string.settings_audio_detect)
+                        .setItems(labels) { _, which -> onSelected(results[which].stream) }
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                }
+            }
+            .setOnDismissListener { detection.close() }
             .show()
     }
 

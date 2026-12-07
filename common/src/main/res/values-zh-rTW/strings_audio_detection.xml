@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">自動偵測音訊串流</string>
+    <string name="settings_audio_detect_instructions">在這台裝置播放目標音訊，停止後點選「結束偵測」。</string>
+    <string name="settings_audio_detect_finish">結束偵測</string>
+    <string name="settings_audio_detect_result">編號 %1$d · 播放 %2$s 秒 · 音量 %3$s</string>
+    <string name="settings_audio_detect_no_match">系統未回報播放活動。請重試或手動試聽。</string>
+    <string name="settings_audio_detect_error">無法讀取播放狀態。</string>
+    <string name="settings_audio_detect_unmapped">系統回報了播放活動，但未比對到可用的音訊串流。</string>
+</resources>

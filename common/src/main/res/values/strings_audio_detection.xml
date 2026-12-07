@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">Auto-detect audio stream</string>
+    <string name="settings_audio_detect_instructions">Play the target audio on this device, then stop it and tap Finish detection.</string>
+    <string name="settings_audio_detect_finish">Finish detection</string>
+    <string name="settings_audio_detect_result">Stream %1$d · Playback %2$s s · Volume %3$s</string>
+    <string name="settings_audio_detect_no_match">No playback activity reported. Try again or preview streams manually.</string>
+    <string name="settings_audio_detect_error">Could not read playback activity.</string>
+    <string name="settings_audio_detect_unmapped">Android reported playback, but detection found no matching audio stream.</string>
+</resources>

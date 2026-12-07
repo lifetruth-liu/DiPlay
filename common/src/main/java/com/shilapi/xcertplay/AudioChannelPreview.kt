@@ -100,10 +100,14 @@ internal class AudioChannelPreview(private val onUnavailable: (Int) -> Unit) : C
 
     override fun close() {
         closed = true
+        stop()
+        worker.shutdownNow()
+    }
+
+    fun stop() {
         generation.incrementAndGet()
         pending?.cancel(true)
         activeTrack.get()?.let { runCatching { it.stop() } }
-        worker.shutdownNow()
     }
 
     private fun tone(): ByteArray {

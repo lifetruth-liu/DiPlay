@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">自动检测音频流</string>
+    <string name="settings_audio_detect_instructions">在这台设备上播放目标音频，停止后点按「结束检测」。</string>
+    <string name="settings_audio_detect_finish">结束检测</string>
+    <string name="settings_audio_detect_result">编号 %1$d · 播放 %2$s 秒 · 音量 %3$s</string>
+    <string name="settings_audio_detect_no_match">系统未上报播放活动。请重试或手动试听。</string>
+    <string name="settings_audio_detect_error">无法读取播放状态。</string>
+    <string name="settings_audio_detect_unmapped">系统上报了播放活动，但未匹配到可用的音频流。</string>
+</resources>

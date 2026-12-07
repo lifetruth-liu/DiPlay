@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">Автовизначення аудіопотоку</string>
+    <string name="settings_audio_detect_instructions">Відтворіть потрібний звук на цьому пристрої, зупиніть його й натисніть «Завершити визначення».</string>
+    <string name="settings_audio_detect_finish">Завершити визначення</string>
+    <string name="settings_audio_detect_result">Потік %1$d · Відтворення %2$s с · Гучність %3$s</string>
+    <string name="settings_audio_detect_no_match">Дані про відтворення не надійшли. Спробуйте ще раз або прослухайте канали вручну.</string>
+    <string name="settings_audio_detect_error">Не вдалося прочитати дані про відтворення.</string>
+    <string name="settings_audio_detect_unmapped">Android повідомив про відтворення, але відповідний аудіопотік не знайдено.</string>
+</resources>

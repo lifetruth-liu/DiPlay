@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">Rileva flusso audio</string>
+    <string name="settings_audio_detect_instructions">Riproduci su questo dispositivo il suono desiderato, interrompilo e tocca Termina rilevamento.</string>
+    <string name="settings_audio_detect_finish">Termina rilevamento</string>
+    <string name="settings_audio_detect_result">Canale %1$d · Riproduzione %2$s s · Volume %3$s</string>
+    <string name="settings_audio_detect_no_match">Nessuna attività di riproduzione segnalata. Riprova o ascolta i canali manualmente.</string>
+    <string name="settings_audio_detect_error">Impossibile leggere l’attività di riproduzione.</string>
+    <string name="settings_audio_detect_unmapped">Android ha segnalato la riproduzione, ma non è stato trovato un canale audio corrispondente.</string>
+</resources>

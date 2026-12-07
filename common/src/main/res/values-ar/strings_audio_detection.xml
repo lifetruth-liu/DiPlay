@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">اكتشاف مسار الصوت تلقائيًا</string>
+    <string name="settings_audio_detect_instructions">شغّل الصوت المطلوب على هذا الجهاز ثم أوقفه واضغط على إنهاء الاكتشاف.</string>
+    <string name="settings_audio_detect_finish">إنهاء الاكتشاف</string>
+    <string name="settings_audio_detect_result">المسار %1$d · التشغيل %2$s ث · مستوى الصوت %3$s</string>
+    <string name="settings_audio_detect_no_match">لم يُبلَّغ عن نشاط تشغيل. أعد المحاولة أو استمع إلى المسارات يدويًا.</string>
+    <string name="settings_audio_detect_error">تعذّرت قراءة نشاط التشغيل.</string>
+    <string name="settings_audio_detect_unmapped">أبلغ Android عن تشغيل الصوت، لكن لم يُعثر على مسار صوتي مطابق.</string>
+</resources>

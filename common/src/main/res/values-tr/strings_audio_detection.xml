@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">Ses akışını otomatik algıla</string>
+    <string name="settings_audio_detect_instructions">Hedef sesi bu cihazda çalın, durdurun ve Algılamayı bitir düğmesine dokunun.</string>
+    <string name="settings_audio_detect_finish">Algılamayı bitir</string>
+    <string name="settings_audio_detect_result">Kanal %1$d · Oynatma %2$s sn · Ses %3$s</string>
+    <string name="settings_audio_detect_no_match">Oynatma etkinliği bildirilmedi. Tekrar deneyin veya kanalları elle dinleyin.</string>
+    <string name="settings_audio_detect_error">Oynatma etkinliği okunamadı.</string>
+    <string name="settings_audio_detect_unmapped">Android oynatma bildirdi ancak eşleşen bir ses kanalı bulunamadı.</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_audio_detect">音声ストリームを自動検出</string>
+    <string name="settings_audio_detect_instructions">この端末で対象の音声を再生して停止し、検出を終了してください。</string>
+    <string name="settings_audio_detect_finish">検出を終了</string>
+    <string name="settings_audio_detect_result">チャンネル %1$d · 再生 %2$s 秒 · 音量 %3$s</string>
+    <string name="settings_audio_detect_no_match">再生が報告されませんでした。再試行するか、手動で試聴してください。</string>
+    <string name="settings_audio_detect_error">再生情報を取得できませんでした。</string>
+    <string name="settings_audio_detect_unmapped">Android は再生を報告しましたが、対応する音声チャンネルが見つかりませんでした。</string>
+</resources>
