@@ -2,6 +2,7 @@ package com.shilapi.xcertplay.backup
 
 import android.content.Context
 import android.content.SharedPreferences.Editor
+import com.shilapi.xcertplay.AirPlayPersistence
 import com.shilapi.xcertplay.CarPlayPicture
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,7 +32,7 @@ object SettingsBackupCodec {
         "manual_hotspot_band", "manual_hotspot_channel", "manual_hotspot_security", "app_appearance",
         "ambient_lux_threshold", "display_fps", "media_buffer_ms", "wired_media_buffer_ms", "main_buffered_audio",
         "ambient_delay_seconds",
-        "speech_without_8_16_khz", "car_bluetooth_audio", "call_echo_cancellation", "call_voice_filter",
+        AirPlayPersistence.KEY_NAVIGATION_VOICE_SAMPLE_RATE, "car_bluetooth_audio", "call_echo_cancellation", "call_voice_filter",
         "call_speakerphone",
         "smooth_video", "direct_video_output", "low_latency_decoder", "mtk_decoder_tuning", "fps_counter",
         "adb_cluster_activity_enabled", "platform21_cluster_enabled", "center_map_overlay", "center_map_auto_hide",
@@ -61,7 +62,8 @@ object SettingsBackupCodec {
     // The driver's choices only. "ignore_off_report" records what one car's firmware reports, so it stays out.
     private val CAR_HOTSPOT_KEYS = setOf("auto_enable", "config_write")
     private val FILES = mapOf(
-        "xcertplay_airplay" to Policy.Allow(AIRPLAY_KEYS, AIRPLAY_PREFIXES),
+        "xcertplay_airplay" to Policy.Allow(AIRPLAY_KEYS, AIRPLAY_PREFIXES,
+            types = mapOf(AirPlayPersistence.KEY_NAVIGATION_VOICE_SAMPLE_RATE to KeyType.INT)),
         "diplay" to Policy.Allow(DIPLAY_KEYS),
         // These readers call getInt and getBoolean, which throw on any other stored type. A key that is not stored yet
         // has no type to compare with, so the type is declared here.

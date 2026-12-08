@@ -10,6 +10,7 @@ import com.shilapi.xcertplay.airplay.ClusterSpeedometerOverlay
 import com.shilapi.xcertplay.airplay.ClusterTurnCardOverlay
 import com.shilapi.xcertplay.airplay.CarPlayUiScale
 import com.shilapi.xcertplay.airplay.AirPlayIdentity
+import com.shilapi.xcertplay.airplay.NavigationVoiceSampleRate
 import com.shilapi.xcertplay.airplay.PairingStore
 import com.shilapi.xcertplay.airplay.SafeAreaCodec
 import com.shilapi.xcertplay.airplay.SafeAreaRect
@@ -80,7 +81,7 @@ object AirPlayPersistence {
     private const val KEY_MEDIA_BUFFER_MS = "media_buffer_ms" // wireless; was shared by both transports
     private const val KEY_WIRED_MEDIA_BUFFER_MS = "wired_media_buffer_ms"
     private const val KEY_MAIN_BUFFERED_AUDIO = "main_buffered_audio"
-    private const val KEY_SPEECH_WITHOUT_8_16_KHZ = "speech_without_8_16_khz"
+    internal const val KEY_NAVIGATION_VOICE_SAMPLE_RATE = "navigation_voice_sample_rate_hz"
     private const val KEY_CALL_AT_CALL_RATE = "call_at_call_rate"
     private const val KEY_CAR_BLUETOOTH_AUDIO = "car_bluetooth_audio"
     private const val KEY_CALL_ECHO_CANCELLATION = "call_echo_cancellation"
@@ -743,11 +744,13 @@ object AirPlayPersistence {
     }
 
     /** Do not offer 8 and 16 kHz PCM for navigation prompts and alerts; applies at reconnect. */
-    fun loadSpeechWithout8And16Khz(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SPEECH_WITHOUT_8_16_KHZ, false)
+    fun loadNavigationVoiceSampleRate(context: Context): NavigationVoiceSampleRate =
+        NavigationVoiceSampleRate.fromHz(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_NAVIGATION_VOICE_SAMPLE_RATE, 0),
+        )
 
-    fun saveSpeechWithout8And16Khz(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SPEECH_WITHOUT_8_16_KHZ, enabled).apply()
+    fun saveNavigationVoiceSampleRate(context: Context, rate: NavigationVoiceSampleRate) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_NAVIGATION_VOICE_SAMPLE_RATE, rate.hz).apply()
     }
 
     /** Offer calls only as PCM at the call's own rate instead of 48 kHz Opus; experimental, applies at reconnect. */

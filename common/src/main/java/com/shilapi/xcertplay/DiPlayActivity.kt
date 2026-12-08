@@ -52,6 +52,7 @@ import com.shilapi.xcertplay.airplay.CarPlayClusterDisplay
 import com.shilapi.xcertplay.airplay.CarPlayDisplayScale
 import com.shilapi.xcertplay.airplay.ClusterSpeedometerOverlay
 import com.shilapi.xcertplay.airplay.ClusterTurnCardOverlay
+import com.shilapi.xcertplay.airplay.NavigationVoiceSampleRate
 import com.shilapi.xcertplay.backup.SettingsBackupCodec
 import com.shilapi.xcertplay.backup.SettingsBackupEndpoint
 import com.shilapi.xcertplay.backup.SettingsBackupServer
@@ -2068,11 +2069,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 AirPlayPersistence.saveMainBufferedAudio(this, it)
                 reconnectIfRunning()
             }
-            toggle(card, getString(R.string.settings_speech_without_low_rates), getString(R.string.settings_speech_without_low_rates_description),
-                AirPlayPersistence.loadSpeechWithout8And16Khz(this)) {
-                AirPlayPersistence.saveSpeechWithout8And16Khz(this, it)
-                reconnectIfRunning()
-            }
             toggle(card, getString(R.string.settings_call_at_call_rate), getString(R.string.settings_call_at_call_rate_description),
                 AirPlayPersistence.loadCallAtCallRate(this)) {
                 AirPlayPersistence.saveCallAtCallRate(this, it)
@@ -2107,6 +2103,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             getString(R.string.audio_routing), R.drawable.ic_dp_audio) { card ->
             mediaChannelControl(card)
             navigationChannelControl(card)
+            navigationVoiceSampleRateControl(card)
             val gainSlider = overlaySliderRow(
                 getString(R.string.settings_navigation_attenuation),
                 (com.shilapi.xcertplay.media.NavigationAudioGain.MIN_DB..
@@ -3695,6 +3692,21 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             )
         }
         parent.addView(control, matchButton(12, 60))
+    }
+
+    private fun navigationVoiceSampleRateControl(parent: LinearLayout) {
+        val rates = NavigationVoiceSampleRate.entries
+        val labels = rates.map { rate ->
+            if (rate == NavigationVoiceSampleRate.AUTO) getString(R.string.auto)
+            else getString(R.string.settings_navigation_voice_sample_rate_khz, rate.hz / 1000)
+        }
+        choice(parent, getString(R.string.settings_navigation_voice_sample_rate), labels,
+            AirPlayPersistence.loadNavigationVoiceSampleRate(this).ordinal, reconnects = false,
+            wrapText = true) { index ->
+            AirPlayPersistence.saveNavigationVoiceSampleRate(this, rates[index])
+            markReconnectNeeded()
+        }
+        parent.addView(choiceNote(getString(R.string.settings_navigation_voice_sample_rate_description)))
     }
 
     private fun navigationChannelControl(parent: LinearLayout) {
@@ -6683,9 +6695,12 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
 
     // [announcesReconnect] labels a choice whose [save] reconnects by itself.
     private fun choice(parent: LinearLayout, title: String, options: List<String>, current: Int, reconnects: Boolean = true,
-        announcesReconnect: Boolean = reconnects, enabled: Boolean = true, save: (Int) -> Unit) {
+        announcesReconnect: Boolean = reconnects, enabled: Boolean = true, wrapText: Boolean = false, save: (Int) -> Unit) {
         var selection = current
-        val button = button("$title · ${options[selection]}", false) {}.apply { isEnabled = enabled }
+        val button = button("$title · ${options[selection]}", false) {}.apply {
+            isEnabled = enabled
+            wrapSettingText = wrapText
+        }
         button.setOnClickListener {
             var pendingSelection = selection
             appDialogBuilder().setTitle(title)
@@ -6870,6 +6885,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         private val accent: Int,
     ) : Button(context) {
         var action = false
+        var wrapSettingText = false
         var contentOffsetY = 0f
         var alignVisibleGlyphs = true
         private val glyphBounds = android.graphics.Rect()
@@ -6965,7 +6981,13 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
             when {
                 child is Button -> {
-                    lp.height = dp(CONTROL_HEIGHT_DP); lp.topMargin = 0
+                    lp.height = if (child is SettingButton && child.wrapSettingText) {
+                        child.minHeight = dp(CONTROL_HEIGHT_DP)
+                        child.setPaddingRelative(child.paddingStart, dp(SETTINGS_NOTE_GAP_DP),
+                            child.paddingEnd, dp(SETTINGS_NOTE_GAP_DP))
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    } else dp(CONTROL_HEIGHT_DP)
+                    lp.topMargin = 0
                     lp.bottomMargin = dp(if (isNote(next)) NOTE_ATTACH_GAP_DP else CONTROL_GAP_DP)
                 }
                 // Toggle rows carried their own vertical padding, which doubled the gap after a button.

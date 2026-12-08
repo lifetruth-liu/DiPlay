@@ -438,26 +438,46 @@ class AirPlayInfoPlistTest {
     }
 
     @Test
-    fun speechWithout8And16KhzLeavesHigherRatesAndOtherStreams() {
+    fun navigationVoiceRateOnlyRestrictsPromptOutputs() {
         val base = AirPlayConfig(
             deviceName = "test",
             deviceId = "02:00:00:00:00:02",
             btMac = "02:00:00:00:00:02",
             sourceVersion = "366.0",
             main = AirPlayDisplayConfig(widthPixels = 1280, heightPixels = 720),
+            microphone = true,
+            mainBufferedAudio = true,
         )
-        fun outputs(config: AirPlayConfig, type: Int, audioType: String): Int =
+        fun formats(config: AirPlayConfig) =
             (AirPlayInfoPlist.build(config)["audioFormats"] as List<*>).map { it as Map<*, *> }
-                .single { it["type"] == type && it["audioType"] == audioType }["audioOutputFormats"] as Int
-        val on = base.copy(speechWithout8And16Khz = true)
-        // #148, #341: over USB the iPhone picked 0x8, PCM 8 kHz stereo, for navigation prompts.
-        for ((type, audioType) in listOf(100 to "default", 100 to "alert", 101 to "default")) {
-            assertEquals(0x3c, outputs(base, type, audioType) and 0x3c)
-            assertEquals(0, outputs(on, type, audioType) and 0x3c)
-            assertEquals(outputs(base, type, audioType) and 0x3c.inv(), outputs(on, type, audioType))
+        val prompts = setOf(100 to "default", 100 to "alert", 101 to "default")
+        val masks = mapOf(8_000 to 0x1000000c, 16_000 to 0x10000030, 24_000 to 0x200000c0,
+            32_000 to 0x20000300, 48_000 to 0x4000c000)
+        for ((entertainmentRate, autoMask) in listOf(44_100 to 0x70000ffc, 48_000 to 0x7000c3fc)) {
+            val config = base.copy(entertainmentSampleRate = entertainmentRate)
+            val automatic = formats(config)
+            assertEquals(3, automatic.count { (it["type"] to it["audioType"]) in prompts })
+            for ((hz, mask) in masks) {
+                val selected = config.copy(navigationVoiceSampleRate = NavigationVoiceSampleRate.fromHz(hz))
+                val expected = automatic.map { row ->
+                    if ((row["type"] to row["audioType"]) in prompts) {
+                        assertEquals(autoMask, row["audioOutputFormats"])
+                        row + ("audioOutputFormats" to mask)
+                    } else row
+                }
+                assertEquals("$hz Hz with $entertainmentRate Hz entertainment", expected, formats(selected))
+                val wirelessMask = if (hz == 32_000) masks.getValue(24_000) else mask
+                val wirelessExpected = expected.map { row ->
+                    if ((row["type"] to row["audioType"]) in prompts) {
+                        row + ("audioOutputFormats" to wirelessMask)
+                    } else row
+                }
+                val wireless = selected.forWireless(deviceId = selected.deviceId, btMac = selected.btMac)
+                assertEquals("Wireless $hz Hz with $entertainmentRate Hz entertainment", wirelessExpected,
+                    formats(wireless))
+            }
+            assertEquals(automatic, formats(config.forWireless(deviceId = config.deviceId, btMac = config.btMac)))
         }
-        assertEquals(outputs(base, 100, "telephony"), outputs(on, 100, "telephony"))
-        assertEquals(outputs(base, 100, "media"), outputs(on, 100, "media"))
     }
 
     @Test

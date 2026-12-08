@@ -1648,7 +1648,7 @@ class CarPlayController(
                 "wireless selected Bluetooth target name=${device.name ?: "unknown"} " +
                     "address=${device.address} localBt=$hostBluetoothMac",
             )
-            val wirelessAirPlayConfig = airPlayConfig.copy(
+            val wirelessAirPlayConfig = airPlayConfig.forWireless(
                 deviceId = deviceIdentifier,
                 btMac = hostBluetoothMac,
             )

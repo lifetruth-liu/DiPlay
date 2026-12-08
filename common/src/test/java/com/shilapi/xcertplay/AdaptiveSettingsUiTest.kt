@@ -49,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAlertDialog
@@ -763,6 +764,13 @@ class AdaptiveSettingsUiTest {
         assertFalse(advanced.any { it.startsWith(text(R.string.settings_usb_charging)) })
         assertTrue(audio.any { it.startsWith(text(R.string.settings_navigation_attenuation)) })
         assertFalse(advanced.any { it.startsWith(text(R.string.settings_navigation_attenuation)) })
+        val navigationRateTitle = text(R.string.settings_navigation_voice_sample_rate)
+        val navigationRateIndex = audio.indexOfFirst { it.startsWith("$navigationRateTitle · ") }
+        val navigationStreamIndex = audio.indexOfFirst {
+            it.startsWith(text(R.string.contrib_audio_home_nav_channel_label))
+        }
+        assertTrue(navigationStreamIndex >= 0 && navigationRateIndex > navigationStreamIndex)
+        assertFalse(advanced.any { it.startsWith(navigationRateTitle) || "Clearer navigation voice over USB" in it })
         assertTrue(audio.any { it.startsWith(text(R.string.settings_music_buffer_wireless)) })
         assertTrue(audio.any { it.startsWith(text(R.string.settings_music_buffer_wired)) })
         listOf(R.string.main_buffered_audio, R.string.settings_car_bluetooth_audio, R.string.efficient_video, R.string.smooth_video, R.string.settings_direct_video_output, R.string.settings_low_latency_decoder, R.string.call_echo_cancellation, R.string.call_voice_filter, R.string.settings_disable_media_key_audio_focus, R.string.contrib_audio_home_toggle_audio_focus).forEach {
@@ -823,13 +831,16 @@ class AdaptiveSettingsUiTest {
         }
     }
 
-    @Test @Config(sdk = [29], qualifiers = "ja-w320dp-h600dp")
+    @Test @Config(sdk = [29], qualifiers = "ja-w320dp-h600dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun navigationSliderScreenshotCompactJapaneseLargeFont() = captureNavigationSlider("compact-ja", 1.3f)
 
     @Test @Config(sdk = [29], qualifiers = "en-w1000dp-h700dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun navigationSliderScreenshotExpandedLargeFont() = captureNavigationSlider("expanded-en", 1.3f)
 
     @Test @Config(sdk = [29], qualifiers = "ar-ldrtl-w320dp-h600dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun navigationSliderScreenshotCompactArabicRtlLargeFont() = captureNavigationSlider("compact-ar-rtl", 1.3f)
 
     private fun captureNavigationSlider(name: String, fontScale: Float) {
@@ -845,7 +856,31 @@ class AdaptiveSettingsUiTest {
         assertTrue("Navigation volume slider should be visible", slider.getGlobalVisibleRect(rectangle))
         assertTrue(rectangle.height() >= slider.height / 2)
         val root = screen.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
-        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        writeNavigationAudioScreenshot(root, root.height, name)
+
+        val audioCard = LinearLayout(screen).apply { orientation = LinearLayout.VERTICAL }
+        ReflectionHelpers.setField(screen, "settingsSectionFilter", setOf(SettingsSection.AUDIO_ROUTING))
+        ReflectionHelpers.callInstanceMethod<Unit>(screen, "allSettingsSections",
+            ReflectionHelpers.ClassParameter.from(LinearLayout::class.java, audioCard))
+        val width = screen.resources.displayMetrics.widthPixels
+        audioCard.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        audioCard.layout(0, 0, width, audioCard.measuredHeight)
+        val rate = descendants(audioCard).filterIsInstance<TextView>().single {
+            it.text.startsWith("${screen.getString(R.string.settings_navigation_voice_sample_rate)} · ")
+        }
+        assertTrue("Navigation voice sample rate should fit its row",
+            rate.layout.height <= rate.height - rate.compoundPaddingTop - rate.compoundPaddingBottom)
+        val description = descendants(audioCard).filterIsInstance<TextView>().single {
+            it.text == screen.getString(R.string.settings_navigation_voice_sample_rate_description)
+        }
+        val bounds = Rect(0, 0, description.width, description.height)
+        audioCard.offsetDescendantRectToMyCoords(description, bounds)
+        writeNavigationAudioScreenshot(audioCard, bounds.bottom + description.lineHeight, "voice-rate-$name")
+    }
+
+    private fun writeNavigationAudioScreenshot(root: View, height: Int, name: String) {
+        val bitmap = Bitmap.createBitmap(root.width, height, Bitmap.Config.ARGB_8888)
         try {
             root.draw(Canvas(bitmap))
             val output = Paths.get("build/reports/navigation-audio-ui/$name.png")
@@ -918,6 +953,47 @@ class AdaptiveSettingsUiTest {
         } finally {
             CarPlayBackgroundSession.clear()
             PendingReconnect.clear()
+        }
+    }
+
+    @Test fun navigationVoiceRateDefaultsToAutoAndSavesForNextConnection() {
+        val prefs = context.getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("speech_without_8_16_khz", true).commit()
+        val screen = openSettings()
+        val session = mock(CarPlayController::class.java)
+        var stops = 0
+        CarPlayBackgroundSession.store(session, mock(AndroidMediaSink::class.java), 800, 480, Any(),
+            CarPlaySessionDisplay(800, 480, Surface.ROTATION_0, false, false, 800, 480)) { stops++ }
+        CarPlayBackgroundSession.active = true
+        try {
+            PendingReconnect.clear()
+            ReflectionHelpers.setField(screen, "settingsCategory", SettingsCategory.AUDIO)
+            ReflectionHelpers.callInstanceMethod<Unit>(screen, "render")
+            val title = screen.getString(R.string.settings_navigation_voice_sample_rate)
+            val row = texts(screen).single { it.text.startsWith("$title · ") }
+            assertEquals("$title · ${screen.getString(R.string.auto)}", row.text.toString())
+            row.performClick()
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            val expected = listOf(screen.getString(R.string.auto)) + listOf(8, 16, 24, 32, 48).map {
+                screen.getString(R.string.settings_navigation_voice_sample_rate_khz, it)
+            }
+            assertEquals(expected, (0 until dialog.listView.count).map { dialog.listView.adapter.getItem(it).toString() })
+            assertEquals(screen.getString(R.string.save), dialog.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+            shadowOf(dialog).clickOnItem(3)
+            assertEquals(0, AirPlayPersistence.loadNavigationVoiceSampleRate(context).hz)
+            assertFalse(PendingReconnect.isPending(session))
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(24_000, AirPlayPersistence.loadNavigationVoiceSampleRate(context).hz)
+            assertTrue(PendingReconnect.isPending(session))
+            assertEquals(0, stops)
+            assertSame(session, CarPlayBackgroundSession.snapshot()?.controller)
+            assertTrue(texts(screen).any { it.text == screen.getString(R.string.settings_reconnect_now) })
+        } finally {
+            CarPlayBackgroundSession.clear()
+            PendingReconnect.clear()
+            prefs.edit().remove("speech_without_8_16_khz").remove("navigation_voice_sample_rate_hz").commit()
         }
     }
 

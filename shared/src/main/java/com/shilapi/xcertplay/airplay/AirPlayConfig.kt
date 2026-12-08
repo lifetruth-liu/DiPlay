@@ -93,11 +93,8 @@ data class AirPlayConfig(
      * ahead of time over TCP, so short Wi-Fi gaps do not interrupt it.
      */
     val mainBufferedAudio: Boolean = false,
-    /**
-     * Over USB the iPhone sent navigation prompts as 8 kHz PCM, the lowest rate offered for the
-     * default stream (#148, #341). When set, 8 and 16 kHz are not offered for default and alert audio.
-     */
-    val speechWithout8And16Khz: Boolean = false,
+    /** Output offer for the default and alert streams that carry navigation prompts. */
+    val navigationVoiceSampleRate: NavigationVoiceSampleRate = NavigationVoiceSampleRate.AUTO,
     /**
      * Calls arrive as a narrowband vocoder stream (8 kHz on the test car, `vocoderInfo`), which DiPlay otherwise
      * plays through a 48 kHz Opus stream. When set, the call's output offer is PCM at 8, 16, 24 and 32 kHz only,
@@ -105,7 +102,33 @@ data class AirPlayConfig(
      * restricted the same way, because the iPhone picks one format for both directions.
      */
     val callAtCallRate: Boolean = false,
-)
+    internal val wirelessAudio: Boolean = false,
+) {
+    internal fun forWireless(deviceId: String, btMac: String): AirPlayConfig = copy(
+        deviceId = deviceId,
+        btMac = btMac,
+        wirelessAudio = true,
+    )
+}
+
+private const val OPUS_16K_MONO = 0x10000000
+private const val OPUS_24K_MONO = 0x20000000
+
+enum class NavigationVoiceSampleRate(val hz: Int, private val outputFormats: Int) {
+    AUTO(0, 0),
+    KHZ_8(8_000, OPUS_16K_MONO or 0x0c),
+    KHZ_16(16_000, OPUS_16K_MONO or 0x30),
+    KHZ_24(24_000, OPUS_24K_MONO or 0xc0),
+    KHZ_32(32_000, OPUS_24K_MONO or 0x300),
+    KHZ_48(48_000, 0x4000c000);
+
+    internal fun outputFormats(wireless: Boolean): Int =
+        if (wireless && this == KHZ_32) KHZ_24.outputFormats else outputFormats
+
+    companion object {
+        fun fromHz(hz: Int): NavigationVoiceSampleRate = entries.firstOrNull { it.hz == hz } ?: AUTO
+    }
+}
 
 /** The offer, SETUP and controls must all honor the user's audio-output setting. */
 internal val AirPlayConfig.bufferedAudioOutputEnabled: Boolean
