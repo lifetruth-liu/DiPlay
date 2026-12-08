@@ -968,4 +968,16 @@
     <string name="wired_stage_waiting_network">Esperando la red USB del iPhone…</string>
     <string name="wired_stage_establishing_session">Estableciendo la sesión de CarPlay…</string>
     <string name="wired_stage_trying_userspace">VPN no disponible. Probando la red en espacio de usuario…</string>
+    <string name="settings_music_track_switching">Cambio de pista</string>
+    <string name="settings_music_track_key_default">Predeterminado</string>
+    <string name="wheel_track_key_previous">Pista anterior</string>
+    <string name="wheel_track_key_next">Pista siguiente</string>
+    <string name="wheel_track_key_progress">Pulsa tres veces el mismo botón del volante (%1$d/3).</string>
+    <string name="wheel_track_key_detected">Se ha detectado el botón %1$s. Pulsa Vincular para guardarlo.</string>
+    <string name="wheel_track_key_replace">El botón %1$s está asignado a %2$s. Pulsa Vincular para sustituir esa asignación.</string>
+    <string name="wheel_track_key_no_event">No se recibió ningún evento de botón utilizable. Es posible que el equipo del coche gestione ese botón.</string>
+    <string name="wheel_track_key_mismatch">Se detectaron botones distintos. Vuelve a iniciar la detección y pulsa tres veces el mismo botón.</string>
+    <string name="wheel_track_key_incomplete">Se detectaron menos de tres pulsaciones. Vuelve a iniciar la detección e inténtalo de nuevo.</string>
+    <string name="wheel_track_key_bind">Vincular</string>
+    <string name="wheel_track_key_clear">Quitar vínculo</string>
 </resources>

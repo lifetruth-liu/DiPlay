@@ -1723,18 +1723,23 @@ open class CarPlayHostActivity : ComponentActivity() {
         // owns the same physical key when its input filter is active, so only one route fires.
         // Leave all existing remote/keyboard events completely untouched when the opt-in
         // remap is off. A consumed release still belongs to its original down after toggling.
-        val remappedMedia = if (downOrUp &&
-            (WheelZoomSettings.mediaPlayPause(this) || mediaKeyPresses.hasConsumedPress(physicalKey))) mediaKeyPresses.filter(
+        val remappedMedia = if (downOrUp && (WheelZoomSettings.mediaPlayPause(this) ||
+            WheelZoomSettings.hasTrackKey(this) || mediaKeyPresses.hasConsumedPress(physicalKey))) mediaKeyPresses.filter(
             physicalKey, event.action == KeyEvent.ACTION_DOWN, event.repeatCount == 0,
         ) {
-            if (activeAirPlaySession == null || inCall(this) ||
-                !WheelZoomSettings.isMediaPlayPauseKey(this, WheelKey.of(event))) {
-                WheelZoomKeys.Action.PASS
-            } else {
-                val sent = controller?.sendMediaButton(CarPlayMediaButton.PLAY_PAUSE) == true
-                appendLog("Media: assigned wheel key ${event.keyCode} -> CarPlay play/pause sent=$sent")
-                WheelZoomKeys.Action.CONSUME
+            if (activeAirPlaySession == null) return@filter WheelZoomKeys.Action.PASS
+            val role = WheelZoomSettings.mediaRole(this, WheelKey.of(event))
+            val button = role?.mediaButton
+                ?: return@filter WheelZoomKeys.Action.PASS
+            val blockedByCall = if (role == WheelZoomSettings.Role.MEDIA_PLAY_PAUSE) inCall(this)
+                else trackKeysBlockedByCall(this, sink)
+            if (blockedByCall) {
+                appendLog("Media: assigned wheel key ${event.keyCode} held for call")
+                return@filter WheelZoomKeys.Action.PASS
             }
+            val sent = controller?.sendMediaButton(button) == true
+            appendLog("Media: assigned wheel key ${event.keyCode} -> CarPlay $button sent=$sent")
+            WheelZoomKeys.Action.CONSUME
         } else WheelZoomKeys.Action.PASS
         if (remappedMedia != WheelZoomKeys.Action.PASS) return true
         if (!menuOpen &&

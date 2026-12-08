@@ -11,6 +11,7 @@ import com.shilapi.xcertplay.airplay.AirPlayKnobState
 import com.shilapi.xcertplay.hud.BydCarPlayCall
 import com.shilapi.xcertplay.hud.CarPlayCallState
 import com.shilapi.xcertplay.iap2.message.Iap2Messages
+import com.shilapi.xcertplay.media.AndroidMediaSink
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import java.util.concurrent.ExecutorService
 import org.junit.After
@@ -110,6 +111,72 @@ class WheelMediaKeyWindowTest {
         assertTrue(host.dispatchKeyEvent(key(KeyEvent.KEYCODE_F9, true, repeat = 1)))
         assertTrue(host.dispatchKeyEvent(key(KeyEvent.KEYCODE_F9, false)))
         verify(controller, times(1)).sendMediaButton(CarPlayMediaButton.PLAY_PAUSE)
+    }
+
+    @Test fun boundTrackKeyKeepsOwnershipUntilReleaseAfterDisconnect() {
+        val code = KeyEvent.KEYCODE_F9
+        WheelZoomSettings.assignTrackKey(host, WheelZoomSettings.Role.MEDIA_NEXT, WheelKey(code, 0, "?"))
+        assertTrue(host.dispatchKeyEvent(key(code, true)))
+        field("activeAirPlaySession", null)
+        assertTrue(host.dispatchKeyEvent(key(code, true, repeat = 1)))
+        assertTrue(host.dispatchKeyEvent(key(code, false)))
+        assertFalse(host.dispatchKeyEvent(key(code, true)))
+        verify(controller, times(1)).sendMediaButton(CarPlayMediaButton.NEXT)
+    }
+
+    @Test fun boundTrackKeyLeavesCallsToTheExistingHandler() {
+        val code = KeyEvent.KEYCODE_F9
+        WheelZoomSettings.assignTrackKey(host, WheelZoomSettings.Role.MEDIA_PREVIOUS, WheelKey(code, 0, "?"))
+        BydCarPlayCall.onFrame(Iap2Messages.buildRaw(CarPlayCallState.CALL_STATE_UPDATE) {
+            u8(2, 4); string(4, "call")
+        })
+        assertFalse(host.dispatchKeyEvent(key(code, true)))
+        assertFalse(host.dispatchKeyEvent(key(code, false)))
+        verify(controller, never()).sendMediaButton(anyInt())
+    }
+
+    @Test fun boundTrackKeyWorksWhenDiPlayStartedCommunicationModeWithoutACall() {
+        val code = bindTrackKeyInDiPlayCommunicationMode()
+        assertTrue(host.dispatchKeyEvent(key(code, true)))
+        assertTrue(host.dispatchKeyEvent(key(code, false)))
+        verify(controller).sendMediaButton(CarPlayMediaButton.NEXT)
+    }
+
+    @Test fun boundTrackKeyStillLeavesCarPlayCallsAloneInDiPlayCommunicationMode() {
+        val code = bindTrackKeyInDiPlayCommunicationMode()
+        BydCarPlayCall.onFrame(Iap2Messages.buildRaw(CarPlayCallState.CALL_STATE_UPDATE) {
+            u8(2, 4); string(4, "call")
+        })
+        assertFalse(host.dispatchKeyEvent(key(code, true)))
+        assertFalse(host.dispatchKeyEvent(key(code, false)))
+        verify(controller, never()).sendMediaButton(anyInt())
+    }
+
+    @Test fun boundTrackKeyLeavesOtherCommunicationModesAlone() {
+        val code = KeyEvent.KEYCODE_F9
+        WheelZoomSettings.assignTrackKey(host, WheelZoomSettings.Role.MEDIA_NEXT, WheelKey(code, 0, "?"))
+        host.getSystemService(AudioManager::class.java).mode = AudioManager.MODE_IN_COMMUNICATION
+        assertFalse(host.dispatchKeyEvent(key(code, true)))
+        assertFalse(host.dispatchKeyEvent(key(code, false)))
+        verify(controller, never()).sendMediaButton(anyInt())
+    }
+
+    @Test fun boundTrackKeyLeavesAndroidPhoneCallsAloneEvenWithDiPlayRouting() {
+        val code = bindTrackKeyInDiPlayCommunicationMode()
+        host.getSystemService(AudioManager::class.java).mode = AudioManager.MODE_IN_CALL
+        assertFalse(host.dispatchKeyEvent(key(code, true)))
+        assertFalse(host.dispatchKeyEvent(key(code, false)))
+        verify(controller, never()).sendMediaButton(anyInt())
+    }
+
+    private fun bindTrackKeyInDiPlayCommunicationMode(): Int {
+        val code = KeyEvent.KEYCODE_F9
+        WheelZoomSettings.assignTrackKey(host, WheelZoomSettings.Role.MEDIA_NEXT, WheelKey(code, 0, "?"))
+        val sink = mock(AndroidMediaSink::class.java)
+        `when`(sink.startedCommunicationModeFromNormal()).thenReturn(true)
+        field("sink", sink)
+        host.getSystemService(AudioManager::class.java).mode = AudioManager.MODE_IN_COMMUNICATION
+        return code
     }
 
     @Test fun remappedPlayPauseKeyNeverStealsACallOrAnAbsentSession() {

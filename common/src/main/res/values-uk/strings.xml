@@ -980,4 +980,16 @@
     <string name="wired_stage_waiting_network">Очікування USB-мережі iPhone…</string>
     <string name="wired_stage_establishing_session">Встановлення сеансу CarPlay…</string>
     <string name="wired_stage_trying_userspace">VPN недоступна. Спроба мережі в просторі користувача…</string>
+    <string name="settings_music_track_switching">Перемикання треків</string>
+    <string name="settings_music_track_key_default">За замовчуванням</string>
+    <string name="wheel_track_key_previous">Попередній трек</string>
+    <string name="wheel_track_key_next">Наступний трек</string>
+    <string name="wheel_track_key_progress">Натисніть ту саму кнопку на кермі тричі (%1$d/3).</string>
+    <string name="wheel_track_key_detected">Виявлено кнопку %1$s. Натисніть «Призначити», щоб зберегти.</string>
+    <string name="wheel_track_key_replace">Кнопку %1$s уже призначено для «%2$s». Натисніть «Призначити», щоб замінити призначення.</string>
+    <string name="wheel_track_key_no_event">Придатної події кнопки не отримано. Можливо, мультимедійна система обробляє цю кнопку самостійно.</string>
+    <string name="wheel_track_key_mismatch">Виявлено різні кнопки. Запустіть виявлення знову й тричі натисніть ту саму кнопку.</string>
+    <string name="wheel_track_key_incomplete">Виявлено менше трьох натискань. Запустіть виявлення знову та повторіть спробу.</string>
+    <string name="wheel_track_key_bind">Призначити</string>
+    <string name="wheel_track_key_clear">Скинути призначення</string>
 </resources>

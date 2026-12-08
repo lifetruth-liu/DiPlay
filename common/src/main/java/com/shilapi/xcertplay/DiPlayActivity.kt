@@ -4322,6 +4322,15 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             wheelKeyAssignButton(card, WheelZoomSettings.Role.MEDIA_PLAY_PAUSE,
                 getString(R.string.wheel_key_role_media_play_pause))
         }
+        card.addView(label(getString(R.string.settings_music_track_switching), 16, TEXT, true).apply {
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
+        for (role in listOf(WheelZoomSettings.Role.MEDIA_PREVIOUS, WheelZoomSettings.Role.MEDIA_NEXT)) {
+            val title = getString(wheelKeyRoleName(role))
+            val value = WheelZoomSettings.key(this, role)?.toString() ?: getString(R.string.settings_music_track_key_default)
+            card.addView(button("$title · $value", false) { showTrackKeyDetection(role) }
+                .apply { wrapSettingText = true }, matchButton())
+        }
         // It acts on BYD's short voice keys (327, 304) only, which other head units never send. Once on it
         // stays reachable, like the controls below, in case the package check misses the car.
         if (byd || WheelZoomSettings.siriLongPressOnly(this)) {
@@ -4389,7 +4398,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 WheelZoomSettings.Role.JOYSTICK -> R.string.wheel_key_role_joystick
                 WheelZoomSettings.Role.SELECT -> R.string.wheel_key_role_select
                 WheelZoomSettings.Role.SIRI -> null
-                WheelZoomSettings.Role.MEDIA_PLAY_PAUSE -> null
+                WheelZoomSettings.Role.MEDIA_PLAY_PAUSE, WheelZoomSettings.Role.MEDIA_PREVIOUS,
+                WheelZoomSettings.Role.MEDIA_NEXT -> null
             }.takeIf { joystick }
             val names = listOfNotNull(zoomName, joystickName)
             if (names.isEmpty()) continue
@@ -4496,6 +4506,95 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         WheelZoomSettings.Role.SELECT -> R.string.wheel_key_role_select
         WheelZoomSettings.Role.SIRI -> R.string.wheel_key_role_siri
         WheelZoomSettings.Role.MEDIA_PLAY_PAUSE -> R.string.wheel_key_role_media_play_pause
+        WheelZoomSettings.Role.MEDIA_PREVIOUS -> R.string.wheel_track_key_previous
+        WheelZoomSettings.Role.MEDIA_NEXT -> R.string.wheel_track_key_next
+    }
+
+    private var trackKeyDialog: AlertDialog? = null
+
+    private fun showTrackKeyDetection(role: WheelZoomSettings.Role) {
+        cancelKeyLearning()
+        val detection = WheelTrackKeyDetection()
+        val title = getString(wheelKeyRoleName(role))
+        val status = label(getString(R.string.wheel_track_key_progress, 0), 16, TEXT).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val progress = ProgressBar(appDialogContext(), null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 3
+            progressTintList = ColorStateList.valueOf(ACCENT)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val content = column().apply {
+            setPaddingRelative(dp(SETTINGS_CONTROL_INSET_DP), dp(SETTINGS_NOTE_GAP_DP),
+                dp(SETTINGS_CONTROL_INSET_DP), dp(SETTINGS_NOTE_GAP_DP))
+            addView(status)
+            addView(progress, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(SETTINGS_NOTE_GAP_DP)
+            })
+        }
+        val builder = appDialogBuilder()
+            .setTitle(title)
+            .setView(ScrollView(appDialogContext()).apply { addView(content) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.wheel_track_key_bind, null)
+        if (WheelZoomSettings.key(this, role) != null) {
+            builder.setNeutralButton(R.string.wheel_track_key_clear) { _, _ ->
+                WheelZoomSettings.assignTrackKey(this, role, null)
+                render()
+            }
+        }
+        val dialog = builder.create()
+        val presses = WheelKeyPresses()
+        var expired = false
+        fun capture(key: WheelKey): Boolean {
+            if (expired || !WheelZoomSettings.canBindTrackKey(key) || trackKeysBlockedByCall(this)) return false
+            val count = detection.press(key)
+            progress.progress = count
+            val result = detection.result
+            if (result == null) {
+                status.text = getString(R.string.wheel_track_key_progress, count)
+            } else {
+                val taken = WheelZoomSettings.conflict(this, role, result)
+                status.text = if (taken == null) getString(R.string.wheel_track_key_detected, result)
+                else getString(R.string.wheel_track_key_replace, result, getString(wheelKeyRoleName(taken)))
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+            }
+            return true
+        }
+        val timeout = Runnable {
+            if (detection.result != null) return@Runnable
+            expired = true
+            progress.visibility = View.GONE
+            status.text = getString(when {
+                detection.changedKey -> R.string.wheel_track_key_mismatch
+                detection.count == 0 -> R.string.wheel_track_key_no_event
+                else -> R.string.wheel_track_key_incomplete
+            })
+        }
+        dialog.setOnKeyListener { _, _, event ->
+            val down = event.action == KeyEvent.ACTION_DOWN
+            if (!down && event.action != KeyEvent.ACTION_UP) return@setOnKeyListener false
+            presses.filter(Triple(event.deviceId, event.keyCode, event.scanCode), down, event.repeatCount == 0) {
+                if (capture(WheelKey.of(event))) WheelZoomKeys.Action.CONSUME else WheelZoomKeys.Action.PASS
+            } == WheelZoomKeys.Action.CONSUME
+        }
+        dialog.setOnDismissListener {
+            handler.removeCallbacks(timeout)
+            if (trackKeyDialog === dialog) trackKeyDialog = null
+        }
+        dialog.show()
+        trackKeyDialog = dialog
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+            isEnabled = false
+            setOnClickListener {
+                val key = detection.result ?: return@setOnClickListener
+                WheelZoomSettings.assignTrackKey(this@DiPlayActivity, role, key,
+                    WheelZoomSettings.conflict(this@DiPlayActivity, role, key))
+                dialog.dismiss()
+                render()
+            }
+        }
+        handler.postDelayed(timeout, WheelKeyService.LEARNING_TIMEOUT_MILLIS)
     }
 
     private class WindowKeyLearning(
@@ -4514,6 +4613,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }
 
     private fun cancelKeyLearning() {
+        trackKeyDialog?.dismiss()
         WheelKeyService.cancelLearning()
         handler.removeCallbacks(endWindowLearning)
         val cancelled = windowLearning?.cancelled

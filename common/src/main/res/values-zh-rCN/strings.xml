@@ -1028,4 +1028,16 @@
     <string name="wired_stage_waiting_network">正在等待 iPhone USB 网络…</string>
     <string name="wired_stage_establishing_session">正在建立 CarPlay 会话…</string>
     <string name="wired_stage_trying_userspace">VPN 不可用，正在尝试用户态网络…</string>
+    <string name="settings_music_track_switching">音乐切换</string>
+    <string name="settings_music_track_key_default">默认</string>
+    <string name="wheel_track_key_previous">上一曲</string>
+    <string name="wheel_track_key_next">下一曲</string>
+    <string name="wheel_track_key_progress">请短按同一个方向盘按键三次（%1$d/3）。</string>
+    <string name="wheel_track_key_detected">已检测到按键 %1$s。点「绑定」保存。</string>
+    <string name="wheel_track_key_replace">按键 %1$s 已绑定至「%2$s」。点「绑定」替换原绑定。</string>
+    <string name="wheel_track_key_no_event">未收到可用的按键事件。车机可能自行处理了这个按键。</string>
+    <string name="wheel_track_key_mismatch">检测到不同的按键。请重新开始检测，并短按同一个按键三次。</string>
+    <string name="wheel_track_key_incomplete">检测到的按键次数不足三次。请重新开始检测。</string>
+    <string name="wheel_track_key_bind">绑定</string>
+    <string name="wheel_track_key_clear">清除绑定</string>
 </resources>

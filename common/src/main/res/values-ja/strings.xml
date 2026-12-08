@@ -1070,4 +1070,16 @@
     <string name="wired_stage_waiting_network">iPhone の USB ネットワークを待っています…</string>
     <string name="wired_stage_establishing_session">CarPlay セッションを確立しています…</string>
     <string name="wired_stage_trying_userspace">VPN を利用できません。ユーザー空間ネットワークを試しています…</string>
+    <string name="settings_music_track_switching">曲の切り替え</string>
+    <string name="settings_music_track_key_default">既定</string>
+    <string name="wheel_track_key_previous">前の曲</string>
+    <string name="wheel_track_key_next">次の曲</string>
+    <string name="wheel_track_key_progress">ステアリングの同じボタンを短く3回押してください（%1$d/3）。</string>
+    <string name="wheel_track_key_detected">ボタン %1$s を検出しました。「割り当て」をタップして保存します。</string>
+    <string name="wheel_track_key_replace">ボタン %1$s は「%2$s」に割り当て済みです。「割り当て」をタップすると上書きされます。</string>
+    <string name="wheel_track_key_no_event">利用できるボタンイベントを受信しませんでした。車載機がボタンを直接処理している可能性があります。</string>
+    <string name="wheel_track_key_mismatch">異なるボタンを検出しました。検出をやり直し、同じボタンを3回押してください。</string>
+    <string name="wheel_track_key_incomplete">ボタンの押下を3回検出できませんでした。検出をやり直してください。</string>
+    <string name="wheel_track_key_bind">割り当て</string>
+    <string name="wheel_track_key_clear">割り当てを解除</string>
 </resources>

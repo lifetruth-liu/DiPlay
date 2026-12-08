@@ -21,6 +21,7 @@ import com.shilapi.xcertplay.airplay.AirPlayKnobState
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
 import com.shilapi.xcertplay.glance.CarPlayGlance
 import com.shilapi.xcertplay.host.R
+import com.shilapi.xcertplay.media.AndroidMediaSink
 import com.shilapi.xcertplay.media.NavigationPlayback
 import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.hud.BydOutputSettings
@@ -208,12 +209,9 @@ class WheelKeyService : AccessibilityService() {
         if (calling) clearLearning()
         val enabled = WheelZoomSettings.enabled(this)
         // roleOf ignores whether a role is on, so it could hand the Siri key to an inactive default role.
-        val role = when {
-            WheelZoomSettings.isSiriKey(this, key) -> WheelZoomSettings.Role.SIRI
-            WheelZoomSettings.isMediaPlayPauseKey(this, key) -> WheelZoomSettings.Role.MEDIA_PLAY_PAUSE
-            WheelZoomSettings.anyEnabled(this) -> WheelZoomSettings.roleOf(this, key)
-            else -> null
-        }
+        val role = if (WheelZoomSettings.isSiriKey(this, key)) WheelZoomSettings.Role.SIRI
+        else if (WheelZoomSettings.isMediaPlayPauseKey(this, key)) WheelZoomSettings.Role.MEDIA_PLAY_PAUSE
+        else WheelZoomSettings.roleOf(this, key).takeIf { WheelZoomSettings.anyEnabled(this) }
         val activeSession = session()
         if (role == WheelZoomSettings.Role.SIRI && WheelZoomSettings.siriDoublePress(this) &&
             activeSession == null) {
@@ -710,6 +708,19 @@ internal fun inCall(context: Context): Boolean =
     BydNavigationOutputs.carPlayCall() != null ||
         (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode.let { it != null && it != AudioManager.MODE_NORMAL }
 
+internal fun trackKeysBlockedByCall(
+    context: Context,
+    sink: AndroidMediaSink? = CarPlayBackgroundSession.snapshot()?.sink,
+): Boolean {
+    if (BydNavigationOutputs.carPlayCall() != null) return true
+    // Wireless CarPlay can keep a telephony microphone stream open before any actual call.
+    return when ((context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode) {
+        null, AudioManager.MODE_NORMAL -> false
+        AudioManager.MODE_IN_COMMUNICATION -> sink?.startedCommunicationModeFromNormal() != true
+        else -> true
+    }
+}
+
 /** Use the input-device ID for a held press; saved assignments still use the stable device name. */
 private data class PhysicalWheelKey(val device: Int, val code: Int, val scan: Int)
 
@@ -862,7 +873,8 @@ class WheelJoystick {
             WheelZoomSettings.Role.SELECT -> Action.SELECT
             WheelZoomSettings.Role.MODE -> Action.BACK
             WheelZoomSettings.Role.JOYSTICK, WheelZoomSettings.Role.SIRI,
-            WheelZoomSettings.Role.MEDIA_PLAY_PAUSE -> Action.PASS
+            WheelZoomSettings.Role.MEDIA_PLAY_PAUSE, WheelZoomSettings.Role.MEDIA_PREVIOUS,
+            WheelZoomSettings.Role.MEDIA_NEXT -> Action.PASS
         }
     }
 
@@ -976,7 +988,7 @@ object WheelZoomSettings {
      * Defaults are a BYD Tang's wheel: the custom key, volume up and down (the roller), the media key,
      * previous, next and play/pause. The Siri key has no default: DiPlay's screen already takes BYD's voice key.
      */
-    enum class Role(val defaultKey: WheelKey?) {
+    enum class Role(val defaultKey: WheelKey?, val mediaButton: Int? = null) {
         MODE(WheelKey(305, 300, BYD_KEYS)),
         ZOOM_IN(WheelKey(291, 115, BYD_KEYS)),
         ZOOM_OUT(WheelKey(292, 114, BYD_KEYS)),
@@ -985,7 +997,9 @@ object WheelZoomSettings {
         NEXT(WheelKey(87, 270, BYD_KEYS)),
         SELECT(WheelKey(353, 505, BYD_KEYS)),
         SIRI(null),
-        MEDIA_PLAY_PAUSE(null),
+        MEDIA_PLAY_PAUSE(null, CarPlayMediaButton.PLAY_PAUSE),
+        MEDIA_PREVIOUS(null, CarPlayMediaButton.PREVIOUS),
+        MEDIA_NEXT(null, CarPlayMediaButton.NEXT),
     }
 
     /** The mode key switches zoom mode until pressed again, or turns it on for a few seconds. */
@@ -1072,6 +1086,22 @@ object WheelZoomSettings {
     fun anyEnabled(context: Context): Boolean =
         enabled(context) || joystick(context) || siriKey(context) || mediaPlayPause(context)
 
+    fun hasTrackKey(context: Context): Boolean =
+        key(context, Role.MEDIA_PREVIOUS) != null || key(context, Role.MEDIA_NEXT) != null
+
+    fun canBindTrackKey(key: WheelKey): Boolean =
+        (key.code != KeyEvent.KEYCODE_UNKNOWN || key.scan != 0) && !CarPlayMediaButton.opensSiri(key.code) &&
+            (key.code == KeyEvent.KEYCODE_MEDIA_PREVIOUS || key.code == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                !CarPlayRemoteKeys.isProtectedNavigationKey(key.code))
+
+    fun mediaRole(context: Context, key: WheelKey): Role? = when {
+        isMediaPlayPauseKey(context, key) -> Role.MEDIA_PLAY_PAUSE
+        !canBindTrackKey(key) -> null
+        key(context, Role.MEDIA_PREVIOUS) == key -> Role.MEDIA_PREVIOUS
+        key(context, Role.MEDIA_NEXT) == key -> Role.MEDIA_NEXT
+        else -> null
+    }
+
     fun isSiriKey(context: Context, key: WheelKey): Boolean = siriKey(context) && key(context, Role.SIRI) == key
 
     fun isMediaPlayPauseKey(context: Context, key: WheelKey): Boolean =
@@ -1089,26 +1119,36 @@ object WheelZoomSettings {
             when (it) {
                 Role.SIRI -> siriKey(context)
                 Role.MEDIA_PLAY_PAUSE -> mediaPlayPause(context)
+                Role.MEDIA_PREVIOUS, Role.MEDIA_NEXT -> true
                 Role.MODE, Role.ZOOM_IN, Role.ZOOM_OUT -> zoom || joystick
                 else -> joystick
             }
         }
         return active.firstOrNull { it != role &&
             (it == Role.SIRI || role == Role.SIRI ||
-                it == Role.MEDIA_PLAY_PAUSE || role == Role.MEDIA_PLAY_PAUSE) && key(context, it) == key }
+                it.mediaButton != null || role.mediaButton != null) && key(context, it) == key }
     }
 
-    fun key(context: Context, role: Role): WheelKey? =
-        WheelKey.decode(prefs(context).getString("key_${role.name}", null)) ?: role.defaultKey
+    fun key(context: Context, role: Role): WheelKey? {
+        val stored = prefs(context).getString("key_${role.name}", null)
+        return if (stored == "") null else WheelKey.decode(stored) ?: role.defaultKey
+    }
 
     fun assign(context: Context, role: Role, key: WheelKey) {
         prefs(context).edit().putString("key_${role.name}", key.encode()).apply()
         WheelKeyService.settingsChanged()
     }
 
+    fun assignTrackKey(context: Context, role: Role, key: WheelKey?, replace: Role? = null) {
+        val edit = prefs(context).edit().putString("key_${role.name}", key?.encode())
+        if (replace != null) edit.putString("key_${replace.name}", "")
+        edit.apply()
+        WheelKeyService.settingsChanged()
+    }
+
     /** The zoom or joystick role with [key]; [isSiriKey] checks the Siri role, which has its own switch. */
     fun roleOf(context: Context, key: WheelKey): Role? =
-        Role.entries.firstOrNull { it != Role.SIRI && it != Role.MEDIA_PLAY_PAUSE && key(context, it) == key }
+        Role.entries.firstOrNull { it != Role.SIRI && it.mediaButton == null && key(context, it) == key }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

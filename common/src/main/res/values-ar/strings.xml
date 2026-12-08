@@ -1017,4 +1017,16 @@
     <string name="wired_stage_waiting_network">في انتظار شبكة USB الخاصة بـ iPhone…</string>
     <string name="wired_stage_establishing_session">جارٍ إنشاء جلسة CarPlay…</string>
     <string name="wired_stage_trying_userspace">VPN غير متاح. جارٍ تجربة الشبكة في مساحة المستخدم…</string>
+    <string name="settings_music_track_switching">تبديل المقاطع</string>
+    <string name="settings_music_track_key_default">افتراضي</string>
+    <string name="wheel_track_key_previous">المقطع السابق</string>
+    <string name="wheel_track_key_next">المقطع التالي</string>
+    <string name="wheel_track_key_progress">اضغط زر المقود نفسه ثلاث مرات (%1$d/3).</string>
+    <string name="wheel_track_key_detected">تم اكتشاف الزر %1$s. اضغط «ربط» للحفظ.</string>
+    <string name="wheel_track_key_replace">الزر %1$s مرتبط بـ %2$s. اضغط «ربط» لاستبدال التعيين.</string>
+    <string name="wheel_track_key_no_event">لم يصل حدث زر قابل للاستخدام. قد تعالج وحدة السيارة هذا الزر بنفسها.</string>
+    <string name="wheel_track_key_mismatch">تم اكتشاف أزرار مختلفة. أعد الاكتشاف واضغط الزر نفسه ثلاث مرات.</string>
+    <string name="wheel_track_key_incomplete">تم اكتشاف أقل من ثلاث ضغطات. أعد الاكتشاف وحاول مجددًا.</string>
+    <string name="wheel_track_key_bind">ربط</string>
+    <string name="wheel_track_key_clear">مسح الربط</string>
 </resources>

@@ -1043,4 +1043,16 @@
     <string name="wifi_direct_channel_unavailable">Wi-Fi Direct tercih edilen kanalı kullanamıyor</string>
     <string name="settings_existing_wifi_interface">Ağ arayüzü (isteğe bağlı)</string>
     <string name="settings_existing_wifi_interface_description">Yalnızca yerel ağ (LAN) bağlantısı Android\'in Wi-Fi olarak bildirmediği bir arayüzde (örneğin eth1 üzerindeki bir USB ağ kartı) çalışan üniteler içindir. Otomatik seçilmesi için boş bırakın.</string>
+    <string name="settings_music_track_switching">Parça değiştirme</string>
+    <string name="settings_music_track_key_default">Varsayılan</string>
+    <string name="wheel_track_key_previous">Önceki parça</string>
+    <string name="wheel_track_key_next">Sonraki parça</string>
+    <string name="wheel_track_key_progress">Direksiyondaki aynı düğmeye üç kez basın (%1$d/3).</string>
+    <string name="wheel_track_key_detected">%1$s düğmesi algılandı. Kaydetmek için Bağla’ya dokunun.</string>
+    <string name="wheel_track_key_replace">%1$s düğmesi %2$s işlevine atanmış. Atamayı değiştirmek için Bağla’ya dokunun.</string>
+    <string name="wheel_track_key_no_event">Kullanılabilir düğme olayı alınmadı. Araç sistemi bu düğmeyi kendisi işliyor olabilir.</string>
+    <string name="wheel_track_key_mismatch">Farklı düğmeler algılandı. Algılamayı yeniden açıp aynı düğmeye üç kez basın.</string>
+    <string name="wheel_track_key_incomplete">Üçten az basış algılandı. Algılamayı yeniden açıp tekrar deneyin.</string>
+    <string name="wheel_track_key_bind">Bağla</string>
+    <string name="wheel_track_key_clear">Bağlantıyı kaldır</string>
 </resources>

@@ -1058,4 +1058,16 @@
     <string name="wired_stage_waiting_network">In attesa della rete USB di iPhone…</string>
     <string name="wired_stage_establishing_session">Connessione alla sessione CarPlay…</string>
     <string name="wired_stage_trying_userspace">VPN non disponibile. Tentativo con la rete in spazio utente…</string>
+    <string name="settings_music_track_switching">Cambio brano</string>
+    <string name="settings_music_track_key_default">Predefinito</string>
+    <string name="wheel_track_key_previous">Brano precedente</string>
+    <string name="wheel_track_key_next">Brano successivo</string>
+    <string name="wheel_track_key_progress">Premi tre volte lo stesso tasto al volante (%1$d/3).</string>
+    <string name="wheel_track_key_detected">Rilevato il tasto %1$s. Tocca Associa per salvare.</string>
+    <string name="wheel_track_key_replace">Il tasto %1$s è assegnato a %2$s. Tocca Associa per sostituire tale assegnazione.</string>
+    <string name="wheel_track_key_no_event">Nessun evento tasto utilizzabile ricevuto. Il sistema dell’auto potrebbe gestire direttamente il tasto.</string>
+    <string name="wheel_track_key_mismatch">Sono stati rilevati tasti diversi. Riavvia il rilevamento e premi tre volte lo stesso tasto.</string>
+    <string name="wheel_track_key_incomplete">Sono state rilevate meno di tre pressioni. Riavvia il rilevamento e riprova.</string>
+    <string name="wheel_track_key_bind">Associa</string>
+    <string name="wheel_track_key_clear">Rimuovi associazione</string>
 </resources>

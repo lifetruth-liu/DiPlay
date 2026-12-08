@@ -1071,4 +1071,16 @@
     <string name="wired_stage_waiting_network">Waiting for iPhone USB network…</string>
     <string name="wired_stage_establishing_session">Establishing CarPlay session…</string>
     <string name="wired_stage_trying_userspace">VPN unavailable. Trying userspace networking…</string>
+    <string name="settings_music_track_switching">Track switching</string>
+    <string name="settings_music_track_key_default">Default</string>
+    <string name="wheel_track_key_previous">Previous track</string>
+    <string name="wheel_track_key_next">Next track</string>
+    <string name="wheel_track_key_progress">Press the same steering-wheel button three times (%1$d/3).</string>
+    <string name="wheel_track_key_detected">Detected key %1$s. Tap Bind to save it.</string>
+    <string name="wheel_track_key_replace">Key %1$s is assigned to %2$s. Tap Bind to replace that assignment.</string>
+    <string name="wheel_track_key_no_event">No usable button event received. The head unit may handle this button itself.</string>
+    <string name="wheel_track_key_mismatch">Different buttons were detected. Reopen detection and press the same button three times.</string>
+    <string name="wheel_track_key_incomplete">Fewer than three presses were detected. Reopen detection and try again.</string>
+    <string name="wheel_track_key_bind">Bind</string>
+    <string name="wheel_track_key_clear">Clear binding</string>
 </resources>
